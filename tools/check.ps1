@@ -36,6 +36,15 @@ try {
     # D13：拼音表是生成物（pypinyin 派生），必须与生成脚本一致。
     # 没装 python/pypinyin 时只提示、不阻断——CI 不装 Python 依赖也能绿。
     $py = Get-Command python -ErrorAction SilentlyContinue
+    # B0：ADR-0008 债务登记必须完整（D01–D69 各出现一次）。只用标准库，不依赖 pypinyin。
+    if ($py) {
+        Invoke-Step "python tools/check_debt_register.py" {
+            python tools/check_debt_register.py
+        }
+    }
+    else {
+        Write-Host "== 跳过债务表校验（缺 python）" -ForegroundColor Yellow
+    }
     if ($py) {
         & python -c "import pypinyin" 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) {

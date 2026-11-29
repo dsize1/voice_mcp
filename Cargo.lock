@@ -2668,6 +2668,7 @@ dependencies = [
  "chrono",
  "rmcp",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "tokio",

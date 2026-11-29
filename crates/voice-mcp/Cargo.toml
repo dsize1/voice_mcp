@@ -16,3 +16,6 @@ schemars = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # skills-fs 提供 SEP-2640 的 SkillCatalog（skills/list、skills/get、resources/directory/read）
 rmcp = { version = "3.11", features = ["transport-io", "transport-async-rw", "macros", "schemars", "skills-fs"] }
+
+[dev-dependencies]
+semver = "1"

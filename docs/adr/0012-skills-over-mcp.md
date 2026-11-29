@@ -132,9 +132,39 @@ skilld --dir <skills-root>      # 或 SKILLS_DIR=<dir>
 - `frontmatter.metadata.version` **只供人看**，不参与任何缓存/审批判定。
 - 审批记录（若启用）持久化为 `{ label, uri, entryDigest, resources[], approvedAt }`；
   `entryDigest` 变化即视为"技能已变"，审批失效、必须重新确认。
-- 服务端把 crate 版本写进每个 `SKILL.md` 的 `metadata.version`（当前 `0.1.0`），
-  客户端可原样展示；`crates/voice-mcp/tests/skills_metadata.rs` 校验它与 `CARGO_PKG_VERSION` 一致，
-  版本漂移会让测试变红。服务端 `instructions` 也带版本号。
+- 服务端在 `instructions` 里带自身版本（`voice-mcp 0.1.0`）；技能的 `metadata.serviceVersion`
+  声明适配区间，`metadata.version` 表达内容版本。内容版本与兼容区间的校验见下一节。
+
+### 版本语义（技能版本 vs 服务兼容区间）
+
+两条**独立**的版本线，不要焊成一个：
+
+| 字段 | 含义 | 谁来变 |
+|---|---|---|
+| `metadata.version` | 技能**内容**版本 | 作者按"说明/规则改了多少"递增；服务升 patch 不该动它 |
+| `metadata.serviceVersion` | 适配的服务版本**区间**（如 `0.1.x`） | 服务跨 minor/major 时更新；patch 不动 |
+
+服务版本本身由 `CARGO_PKG_VERSION` 表达，并在 MCP `initialize` 的 `instructions` 里暴露
+（`voice-mcp 0.1.0` / `skilld 0.1.0`）。
+
+门禁（`crates/voice-mcp/tests/skills_metadata.rs` + `tools/check.ps1`）：
+
+| 规则 | 内容 |
+|---|---|
+| R1 | `metadata.version` 必须是合法 semver |
+| R2 | `skills/` 的**内容**变了（排除 `version`/`serviceVersion` 行），`metadata.version` 必须一起变 |
+| R3 | `metadata.serviceVersion` 必须包含当前 `CARGO_PKG_VERSION`（semver range） |
+| R4 | 服务跨 minor/major → R3 自动红，强制作者确认技能是否仍适用 |
+
+为什么不做"完全一个版本号"、也不在构建时自动回写：
+
+- 只有一条线时，"技能改了"和"服务改了"无法区分，必有一方失真（曾把技能版本强制等于服务版本，
+  结果任何独立演进技能都会让 CI 红，逼作者改与内容无关的版本号）。
+- 构建/脚本回写版本会改工作区，并把版本号与同一个 commit 的代码耦合；`version` 仍会被
+  依赖升级、内部重构等无关改动污染。
+- 规范要求 `frontmatter` 与 `SKILL.md` 逐字段一致，服务端**不能**注入版本，只能作者写；
+  所以"对齐"只能靠门禁（R3/R4）而不是运行时。
+- 真正的版本绑定是 `entryDigest`（内容哈希）；`version` 只是人类可读标签。
 
 ## 缓存与陈旧
 

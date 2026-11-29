@@ -58,6 +58,28 @@ try {
         Write-Host "== 跳过 pi-extensions 测试（缺 node）" -ForegroundColor Yellow
     }
 
+    # R2: 技能的"内容"变了，metadata.version 必须一起变。
+    # 版本语义：version = 内容版本；serviceVersion = 兼容区间（改它不要求升 version）。
+    # 只看待推送范围（@{u}..工作区），避免把历史提交反复拿出来判。无上游时跳过。
+    git rev-parse --abbrev-ref "@{u}" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $changedFiles = @(git diff --name-only "@{u}" -- skills)
+        if ($changedFiles.Count -gt 0) {
+            $skillDiffs = @(git diff --unified=0 "@{u}" -- "skills/*/SKILL.md")
+            $contentLines = @($skillDiffs | Where-Object {
+                ($_ -match '^[+-]') -and ($_ -notmatch '^(\+\+\+|---)') -and ($_ -notmatch '^[+-]\s+(version|serviceVersion):')
+            })
+            $nonManifest = @($changedFiles | Where-Object { $_ -notlike '*SKILL.md' })
+            $contentChanged = ($contentLines.Count -gt 0) -or ($nonManifest.Count -gt 0)
+            $versionBump = @($skillDiffs | Where-Object { $_ -match '^[+-]\s+version:' }).Count -gt 0
+            if ($contentChanged -and -not $versionBump) {
+                throw "R2 failed: skill content changed but metadata.version did not (bump the skill content version)"
+            }
+        }
+    }
+    else {
+        Write-Host "== skip R2 (no upstream branch)" -ForegroundColor Yellow
+    }
     if (-not $SkipTests) {
         Invoke-Step "cargo test" { cargo test --release }
     }

@@ -5,7 +5,7 @@
 > 本仓库文档改动：新增本文件与前置文档，另按现状修复了 `docs/adr/0008-technical-debt.md`。
 > 输入：`D:/download/影子跟读应用架构设计方案.md`（v1.0）+ `D:/download/compressed-images-1795705037067/`（4 张参考截图）
 > 基线：`voice_mcp_service@47ad2ce`（2026-11-28），债务表已按现状重排为 D01–D69。
-> 性能数字全部来自本仓库既有实测（`docs/STATE.md` / ADR）；**本轮没有重跑基准**，需要新测的项见前置文档 B2/B4（冷启动、并发、带宽标定）与 plan N3（DSP 性能）。
+> 性能数字全部来自本仓库既有实测（`docs/STATE.md` / ADR）；**本轮没有重跑基准**，需要新测的项见前置文档 B4 审计（带宽）与 N4（冷启动、并发、RSS）及 plan N3（DSP 性能）。
 
 ---
 
@@ -324,7 +324,7 @@ data/
 
 本文件**不重复**记录债务处置、模块级改动、契约签名与批次验收，统一放在：
 
-> **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**（门禁 B0+B1：均 ✅；B3–B6 按阶段）
+> **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**（门禁 B0+B1 均 ✅；B4 ✅；B3/B5/B6 按阶段）
 
 一句话版本：**并发=1** 只需 `voice-core::service::EngineOwner`（`&mut` 独占 + `Send`，已完成）；`pipeline` 去重（建议）；补 `audio::bandwidth`、`material_tier`、`instruction`、导入器与 CI fixture；保留策略与清理。配置注入/GOP 句柄化/VAD 池**不需要**。
 
@@ -352,14 +352,14 @@ data/
 
 ### 8.1 前置条件（独立文档）
 
-**门禁状态：B0 ✅ + B1 ✅ → 门禁完成，N1 可以开始；B3–B6 按阶段并行。**
+**门禁状态：B0 ✅ + B1 ✅ → 门禁完成，N1 可以开始；B4 ✅（带宽/分级/导语）；B3/B5/B6 按阶段并行。**
 
 债务处置、模块级改动、契约签名与批次验收，统一见：
 
 > **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**
 
 - **全局门禁**：B0（债表脚本）+ B1（单线程契约，已完成）= 1d；
-- **按阶段前置（不阻塞 N1）**：B4（带宽/分级/导语）→ N2/N3；B5（导入器/fixtures）→ N2/N3；B6（保留策略）→ N7；B3（pipeline 去重）→ N4/N8（建议）；
+- **按阶段前置（不阻塞 N1）**：**B4 ✅**（带宽/分级/导语，N2/N3 可直接用）；B5（导入器/fixtures）→ N2/N3；B6（保留策略）→ N7；B3（pipeline 去重）→ N4/N8（建议）；
 - 取消：原 B2（配置注入/GOP 句柄化/VAD 池）在并发=1 下不需要。
 
 **落地后**：把本行状态改为 `✅ 已完成（YYYY-MM-DD，commit …）`，并按实际工时更新 §12。
@@ -531,7 +531,7 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 |---|---|---|---|
 | **前置门禁** | B0（债表脚本）+ B1（单线程契约） | **1**（均已完成） | – |
 | N1 | 新仓库骨架、账号/权限、CI、compose 骨架 | 2.5 | B1 ✅（B0 可并行） |
-| N2 | 素材域（导入/上传/切句/审核/tier/带宽） | 3.5 | N1、B4/B5（并行） |
+| N2 | 素材域（导入/上传/切句/审核/tier/带宽） | 3.5 | N1、B5（B4 ✅） |
 | N3 | DSP + 渲染产物 + 缓存 | 2.5 | N1、B5（fixtures，可并行） |
 | N4 | 队列 + 分析 + 持久化（并发=1） | 4 | N1/N3、B1 ✅ |
 | N5 | 前端（双轨/播放/文本/进度） | 4.5 | N2/N3/N4 |
@@ -539,7 +539,7 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 | N7 | 生命周期/配额/运维/compose 成品 | 2 | N4/N6 |
 | N8 | 评分叠加（可选） | 3 | N5、Q5 |
 | **合计** | N1–N7（不含 N8） | **≈22** | — |
-| 并行 | B3–B6（不阻塞 N1） | ≈7（见前置文档） | — |
+| 并行 | B3/B5/B6（不阻塞 N1；B4 ✅） | ≈5（见前置文档） | — |
 
 > 估算前提：1 名熟悉本仓库的开发者；含测试与验收；不含需求反复与美术设计。Redis 若作为队列硬依赖 +3–5 人日（Q1）。
 

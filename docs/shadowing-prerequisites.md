@@ -1,6 +1,6 @@
 # 影子跟读 App —— 前置技术债务与模块调整（门禁 B0–B1 + 按阶段）
 
-> 状态：**B0 + B1 均已完成**（门禁全绿）。N1 可以开始；B3–B6 按阶段并行。
+> 状态：**B0 + B1 + B4 已完成**（门禁全绿）。N1 可以开始；B3/B5/B6 按阶段并行。
 > 结论：**并发=1 下，D65 不再是“服务化原语”大礼包**——core 只需“单线程独占引擎”的契约（已还）；
 > 队列/超时/取消/进度/错误分类全部归新项目 N4；配置注入、GOP 句柄化、VAD 池**不再需要**（单进程单线程）。
 >
@@ -14,7 +14,7 @@
 一个批次算「完成」必须同时满足：
 
 1. **代码**：`cargo fmt` / `clippy -D warnings` 无新增告警；
-2. **测试**：新增单测（**无模型也能跑**）+ 现有单测全绿（当前 209 + 2 = 211）；
+2. **测试**：新增单测（**无模型也能跑**）+ 现有单测全绿（当前 `voice-core` 220 条 + golden/doctest）；
 3. **行为不变**：MCP 工具名/参数/返回字段不破坏；CLI 现有命令关键字段不变；
 4. **证据**：§7 记录 commit、命令、关键数字；
 5. **文档**：ADR-0008 对应行更新。
@@ -42,9 +42,9 @@
 | **D15** 全局 `Mutex<Engines>` | 串行 | 不挡（并发=1 就是串行） | **不还**：保持现状；新项目用 `EngineOwner` 独占，不经过 MCP 的锁 | 取消 | ⏹ |
 | **D22** assess 编排重复 | MCP/CLI 各 ~80 行 | 不挡 | **B3（建议，可并行）**：抽 `voice-core::pipeline`；不抽的风险是新项目写第三份、口径漂移 | 按阶段 | ☐ |
 | **D21** CI 无音频 fixture | CI 只能跑无音频 | N3 的 DSP/带宽 | **B5（按阶段）**：3–5 个极小 wav + golden | 按阶段 | ☐ |
-| **D67** 采样率/带宽未落数据 | 只有 `source_sr`；素材只 16 k | N2/N3 | **B4（按阶段）**：`audio::bandwidth` + 字段 | 按阶段 | ☐ |
-| **D57** 材料分级 | 素材侧无 tier | N2/N5 | **B4（按阶段）**：`material_tier()` + `allowed_use/not_for` | 按阶段 | ☐ |
-| **D40** 教材导语噪声 | “Lesson X”进正文，影响 MCP diff | N2/N8 | **B4（按阶段）**：`instruction` 派生规则（读取时判定） | 按阶段 | ☐ |
+| **D67** 采样率/带宽未落数据 | 只有 `source_sr`；素材只 16 k | N2/N3 | **B4（已做）**：`audio::bandwidth` + `AudioInfo` 字段 + `decode_native` + CLI | 按阶段 | ☑ |
+| **D57** 材料分级 | 素材侧无 tier | N2/N5 | **B4（已做）**：`material_tier()` + `allowed_use/not_for` | 按阶段 | ☑ |
+| **D40** 教材导语噪声 | “Lesson X”进正文，影响 MCP diff | N2/N8 | **B4（已做）**：`is_instruction` 规则；B5 导入落标记 | 按阶段 | ☑ |
 | **D66** 索引全量解析 | 每请求解析 2.9 MB | N2 | **B5（按阶段）**：一次性导入 SQLite；不改 `read_index` | 按阶段 | ☐ |
 | **D68** 素材数据缺口 | 21 条无 zh；0 IPA；10 条无音频 | N2/N5 | **B5（按阶段）**：导入报告 + `has_audio/zh/ipa` 规则 | 按阶段 | ☐ |
 | **D25** 无保留策略 | `sessions/` 无轮转 | N7 | **B6（按阶段）**：策略 + `voice-cli clean`（dry-run 默认） | 按阶段 | ☐ |
@@ -101,22 +101,24 @@ impl EngineOwner {
 并发=1 + 取消=“跑完丢结果” ⇒ 不需要 `assess_with_ctx`。
 若 N4 后来要求“ASR 阶段/音素阶段”细粒度进度，再单独评估（会动 MCP/CLI 调用点）。
 
-### 2.7 `audio/`：采样率与带宽（B4，按阶段）
+### 2.7 `audio/`：采样率与带宽（B4，**已完成**）
 
-新增 `pub fn bandwidth(samples: &[f32], sr: u32) -> Bandwidth`：
+`audio::bandwidth(samples, sr) -> Bandwidth` + `audio::decode_native(path)`（按源采样率解码）：
 
-- 10 ms 帧、Hann 窗、归一化；
-- `f_eff`：从 Nyquist 向下找第一个 `> noise_floor + 6 dB` 的频点（噪声底取帧能量 p10）；
-- `band_ratio_db = 10log10(E[8k,12k]/E[0,4k])`（sr<24k 退化 `E[6k,8k]/E[0,4k]`）；
-- 输出 `effective_bw_hz / band_ratio_db / likely_source_sr / likely_upsampled / confidence`；
-- 阈值由 5 个 fixture 标定（16 k 原生 / 16 k→48 k 上采样 / 44.1 k mp3 / 48 k 录音 / 32 kbps mp3），常量注释“用哪 5 个样本标定”；
-- 纯函数、无模型、CI 可跑。
+- ~40 ms 帧、Hann 窗、自实现 radix-2 FFT；
+- 噪声底 = bin 功率 dB 的 p10；阈值 = `max(p10+6 dB, −70 dB)`（绝对下限防 FFT 数值毛刺）；
+- `f_eff`：从 Nyquist 向下找连续 2 个（3-bin 平滑）超阈值 bin；
+- `band_ratio_db = 10log10(E[8k,12k]/E[0,4k])`（sr<32k 退化为 `E[6k,Nyq]/E[0,4k]`）；
+- 输出 `effective_bw_hz / band_ratio_db / likely_source_sr / likely_upsampled / confidence / frames`；
+- `AudioInfo` 新增三个 `Option` 字段（默认 `None`，`serde(skip_serializing_if)` → 不改现有 JSON）；
+- 纯函数、无模型、CI 可跑（5 个合成用例）；
+- 真实文件实测与边界见 [`docs/audit/bandwidth-2026-11-29.md`](audit/bandwidth-2026-11-29.md)。
 
-### 2.8 `bank/`：分级 + 导语 + 导出（B4/B5，按阶段）
+### 2.8 `bank/`：分级 + 导语 + 导出（B4 已完成；导出 B5）
 
 - `material_tier(ref_audio, text_source) -> Tier`（L-A/L-B/L-C 矩阵）；
 - `is_instruction(text) -> bool`（`Lesson \d+` 开头等）；
-- `export_rows(home) -> Vec<ExportRow>`：给新项目一次性导入（含 `has_audio / tier / instruction / ipa_estimated`）；
+- `export_rows(home) -> Vec<ExportRow>`：给新项目一次性导入（含 `has_audio / tier / instruction / ipa_estimated`）——**B5 待做**；
 - **不改** `read_index` 语义（D66 由导入绕过）。
 
 ### 2.9 `store.rs`：清理扫描（B6，按阶段）
@@ -175,12 +177,12 @@ impl EngineOwner {
 | 批次 | 内容 | 预估 | 阻塞 | 状态 |
 |---|---|---|---|---|
 | **B3** | `pipeline` 抽离 + MCP/CLI 迁移（建议） | 2d | N4/N8（不含也能跑，但会三份逻辑） | ☐ |
-| **B4** | `audio::bandwidth` + `material_tier` + `instruction` | 2d | N2/N3 | ☐ |
+| **B4** | `audio::bandwidth` + `material_tier` + `instruction` | 2d | N2/N3 | ☑（见 §4） |
 | **B5** | `bank::export_rows` + 导入器 + fixtures/golden | 2d | N2/N3 | ☐ |
 | **B6** | 保留策略 + `voice-cli clean` | 1d | N7 | ☐ |
 | ~~B2~~ | ~~Config 注入/GOP 句柄化/VAD 池~~ | 0 | **取消**（并发=1 不需要；移 N4 适配器） | ⏹ |
 
-> 按阶段批次合计 **7d**（B3–B6），不计入门禁；如果需要“N1 前全部清完”，总计 **8d**。
+> 按阶段批次剩余 **5d**（B3 2d + B5 2d + B6 1d），不计入门禁；如果需要“N1 前全部清完”，总计 **6d**。
 
 ---
 
@@ -198,18 +200,20 @@ impl EngineOwner {
 - 交付：`crates/voice-core/src/service.rs`（`EngineOwner`）、`lib.rs` 导出、`Engines` 文档警告。
 - 测试：`cargo test -p voice-core service::` → 2 passed；`cargo clippy --all-targets --release -- -D warnings` → 0 警告。
 - 验收：`EngineOwner: Send` 编译断言通过；`&mut self` 独占；无行为变更（MCP/CLI 未改）。
-- 门禁：`check.ps1` 全绿（211 单测 + golden + `skills_metadata` 新契约 + `service.rs` doctest）。
+- 门禁：`check.ps1` 全绿（220 单测 + golden + `skills_metadata` 新契约 + `service.rs` doctest）。
 
 ### B3 pipeline（2d，建议）
 
 - 测试：编排顺序（无参考跳过 diff/gop；取消在 decode 前生效用 fake）。
 - 验收（本地含模型）：9 条录音回归全绿；3 条素材 `assess` 的 `metrics.json` 与旧实现逐字段相等（浮点 ±1e-6）；MCP 8 工具 schema 快照不变。
 
-### B4 带宽/分级/导语（2d）
+### B4 带宽/分级/导语（2d，**已完成**）
 
-- 测试：5 个 fixture 的 `likely_source_sr` 分类表；静音/超短/立体声边界；tier 8 组矩阵；`is_instruction` 6 例。
-- 验收：M4（plan 的采样率判定）本地复核；**只新增字段**，不改 `assess` 现有输出。
-- 退出：无模型 CI 可跑；阈值常量注明标定样本。
+- 代码：`audio/bandwidth.rs`（FFT/带宽/置信度）、`decode_native`、`AudioInfo` 三个可选字段、`bank::{Tier,material_tier,is_instruction}`、`voice-cli bandwidth`。
+- 测试：`cargo test -p voice-core` → 5 个带宽用例（FFT 定位 / 原生 48k / 16k→48k 上采样 / 原生 16k / 静音与超短）+ tier 矩阵 + 导语 6 例 + AudioInfo 序列化不新增字段；`voice-core` **220 passed**（+ golden/doctest）。
+- 真实文件：6 个（16k 素材 / 16k AAC / 24k mp3 / 48k 麦 / 48k 录音机 / 纯音）判对，纯音低置信；见 [`audit/bandwidth-2026-11-29.md`](audit/bandwidth-2026-11-29.md)。
+- 验收：**只新增字段**（默认 `None` 时 JSON 不变）；无模型 CI 可跑。
+- 遗留：44.1k 与 32kbps mp3 无真实样本（仅逻辑覆盖）；B5 负责把带宽/tier/导语写进素材元信息。
 
 ### B5 导入器 + fixtures（2d）
 
@@ -232,6 +236,7 @@ impl EngineOwner {
 powershell -File tools/check.ps1
 VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases   # 9 条，需模型
 ./target/release/voice-cli.exe assess <take> --bank-id nce2/02/003 --with-gop     # 冒烟
+./target/release/voice-cli.exe bandwidth <audio>                                  # 带宽/档位（B4）
 ```
 
 回滚：每批一个独立 commit；B1 是新增模块 + 文档，回滚不影响任何现有路径。
@@ -250,9 +255,10 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 
 ## 6. 交付给新项目的交接物
 
-1. `voice-core` 固定 commit（B0/B1 完成；B3–B6 按阶段）；
+1. `voice-core` 固定 commit（B0/B1/B4 完成；B3/B5/B6 按阶段）；
 2. **`EngineOwner` 契约**（§2.1）：worker 线程独占；不要 `Arc<Engines>`；
 3. 资源预算（§2.11）：默认 ~0.8 GB / 5 s take ~0.4–1.1 s CPU；深度（whisper+GOP）~3.2 GB；
+   （带宽/分级实测见 `docs/audit/bandwidth-2026-11-29.md`）
 4. `tools/fixtures/`（B5）+ 导入报告；
 5. 保留策略（B6）。
 
@@ -266,7 +272,7 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 | B1 单线程契约 | ☑ 完成（门禁全绿，D69 已还） | –（本地改动） | 2026-11-28 | `crates/voice-core/src/service.rs`；`check.ps1` 全绿（211 单测 + golden + doctest） |
 | ~~B2~~ | ⏹ 取消（并发=1 不需要） | – | 2026-11-28 | 本文 §2.5 |
 | B3 pipeline | ☐ | – | – | – |
-| B4 带宽/分级/导语 | ☐ | – | – | – |
+| B4 带宽/分级/导语 | ☑ 完成（220 单测；真实文件审计） | –（本地改动） | 2026-11-29 | `audio/bandwidth.rs`；`cargo test -p voice-core`；`docs/audit/bandwidth-2026-11-29.md` |
 | B5 导入器 + fixtures | ☐ | – | – | – |
 | B6 保留策略 + 清理 | ☐ | – | – | – |
 

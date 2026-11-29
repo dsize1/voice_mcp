@@ -2,7 +2,7 @@
 
 <!-- debt-register: D01-D69 -->
 
-- 状态：Accepted（活文档，每还一条就更新；最后更新 **2026-11-28（二）**：**D65 按「分析并发=1」拆分收口**——D65a（core 线程所有权契约）已还，D65b（超时/取消/进度/错误分类/队列）移交新项目 N4；此前已还原被误删的 31 条正文（D15–D40、D42–D45、D54、D59 旧编号）并按现状重排；新登记 D65–D68。已还：D01–D03/D05/D07/D08/D12/D13/D18/D19/D20/D23/D28/D32/D37/D39/D45/D46/D47/D48/D49/D51/D54/D56/**D59（登记页误删事故）**/**D60（Sidecar 生命周期）**/**D62（LTS）**/**D65a（单线程引擎所有权契约）**/**D69（门禁版本契约）**；部分偿还：D04/D21/D52/D53；暂不偿还：D57/D58（材料可信度/验证链路）、D63（多音字音素门禁）；未还：D06/D09/D10/D11/D14/D16/D17/D22/D24/D25/D26/D27/D29–D31/D33/D34/D35/D36/D38/D40/D41/D42/D43/D44/D50/D55/**D61（混说音质）**/**D64（sidecar 与 100% Rust）**/D66–D68（D15 因并发=1 取消；D69 已随 `47ad2ce` 收口）
+- 状态：Accepted（活文档，每还一条就更新；最后更新 **2026-11-29**：**B4 收口（带宽检测 + 材料分级 + 导语规则）**；此前 **D65 按「分析并发=1」拆分收口**——D65a（core 线程所有权契约）已还，D65b（超时/取消/进度/错误分类/队列）移交新项目 N4；此前已还原被误删的 31 条正文（D15–D40、D42–D45、D54、D59 旧编号）并按现状重排；新登记 D65–D68。已还：D01–D03/D05/D07/D08/D12/D13/D18/D19/D20/D23/D28/D32/D37/D39/D45/D46/D47/D48/D49/D51/D54/D56/**D59（登记页误删事故）**/**D60（Sidecar 生命周期）**/**D62（LTS）**/**D65a（单线程引擎所有权契约）**/**D69（门禁版本契约）**；部分偿还：D04/D21/D40（B4 规则）/D52/D53/D57（B4 core 规则）/D67（B4 检测+字段）；暂不偿还：D58（验证链路）、D63（多音字音素门禁）；未还：D06/D09/D10/D11/D14/D16/D17/D22/D24/D25/D26/D27/D29–D31/D33/D34/D35/D36/D38/D41/D42/D43/D44/D50/D55/**D61（混说音质）**/**D64（sidecar 与 100% Rust）**/D66/D68（D15 因并发=1 取消；D69 已随 `47ad2ce` 收口）
 - 日期：2026-11-19（2026-11-28 修复登记页并重排编号）
 - 相关：ADR-0001（运行时路线）、ADR-0006（评测边界）、ADR-0007（韵律与 GOP）、ADR-0011（TTS 前端）
 
@@ -97,7 +97,7 @@
 | ID | 欠债 | 级别 | 触发偿付条件 | 预估 |
 |---|---|---|---|---|
 | D25 | `manifest.jsonl` 无轮转；`sessions/` 无保留策略（ADR-0004 提过"仅保留最近 N 天派生文件"，未实现） | S3 | **已触发（2026-11-28：新项目要软删/物理删/配额，必须先有策略）** | 3h（策略）+ 1d（实现与测试） |
-| D40 | 教材导语不在 LRC 里 → 每课固定 10–12 条 `extra` 噪声（`accuracy` 被拉低，需人工/规则剔除） | S2 | **已触发（新项目素材区展示/评分）** | 0.5d：导语词典 + 入库时标 `instruction`（或读取时派生） |
+| D40 | 教材导语不在 LRC 里 → 每课固定 10–12 条 `extra` 噪声（`accuracy` 被拉低，需人工/规则剔除） | ~~S2~~ 🟨 部分偿还（B4） | **已触发（新项目素材区展示/评分）** | **B4**：`bank::is_instruction` + `BankEntry::instruction()`（全量实测命中 106 条）；B5 导入时落标记、N8 评分时排除 |
 | D26 | `watch_state.json` 只增不减，源文件删除后条目仍在 | S3 | 同上 | 1h |
 | D27 | `learner.json` 的 schema 只存在于 SKILL.md 的散文里，**无代码校验、无版本迁移** | S2 | **已触发（多用户档案写入）** | 2h：`voice-core::profile` + `version` 字段 + 迁移 |
 | D28 | `docs/security-hashes.txt` 覆盖不全 | ~~S3~~ ✅已还：`verify_models.py --write-baseline` 全量输出（12 个模型文件 + 3 个 DLL + 1 个轮子 = 22 条） | – | – |
@@ -131,7 +131,7 @@
 
 | ID | 欠债 | 级别 | 触发偿付条件 | 预估 |
 |---|---|---|---|---|
-| **D57** | **TTS 生成物不能当听力素材**：前端无弱读、声学层丢词尾、难度与真人错位 | S1 | 把 TTS 产出放进 `bank`/复习块当听力材料；用于难度校准或估分；学员报告「听到不存在的词 / 听不清词尾」 | 见下 |
+| **D57** | **TTS 生成物不能当听力素材**：前端无弱读、声学层丢词尾、难度与真人错位 | S1 → 🟨 部分偿还（B4） | 把 TTS 产出放进 `bank`/复习块当听力材料；用于难度校准或估分；学员报告「听到不存在的词 / 听不清词尾」 | **B4**：`material_tier` + `Tier::allowed_use/not_for`（L-A 5004 / L-B 14 / L-C 10）；UI/API 强制显示在 N2/N5；见下 |
 | **D58** | **ASR 词级结果不能证明 TTS 音频正确**：`tts-verify` 的 `usable` 是「任一引擎逐词对即过」，音素判据是词级均值 → 结构性假通过 | S1 | 每次生成/复核材料；任何「材料已验证」的声明；`bank refs` 批量落盘 | 见下 |
 
 ### D57 详情（证据）
@@ -212,7 +212,7 @@
 |---|---|---|---|---|
 | **D65** | **服务化原语缺失**（2026-11-28 按**并发=1** 拆分收口）：① **D65a**：`Engines` 的有状态/不可并发契约没有落到类型与文档——只在 MCP 整段 `Mutex` 里用过，未验证“长驻 worker 线程独占”可行；② **D65b**：任务超时/取消/进度/错误分类/队列属于**上层 job 语义**，不是 core 能力 | ①`voice-mcp/src/main.rs::with_engines` 全程 `Mutex`；`assess` 直接复用有状态的 `Engines.vad`；②`assess` 同步返回，无进度/取消 | ~~S2~~ ✅已还（D65a）｜转出（D65b→新项目 N4） | **D65a**：新增 `voice-core::service::EngineOwner`（`&mut` 独占 + `Send` 断言 + `Engines` 文档约束）；2 单测 + doctest。**D65b**：并发=1 的队列/N4，不做 core 改动 |
 | **D66** | **素材索引全量解析 + 单库不分租户**：`read_index` 每次调用解析整份 `index.jsonl`（2.9 MB / 5 028 行，`bank stats` 冷启动 57 ms），且 `bank` 目录模型默认单用户 | `crates/voice-core/src/bank/mod.rs::read_index`；实测见 `docs/shadowing-app-plan.md` §3.2 | S3 | 1d（内存索引 + `mtime` 重载 + 租户/共享目录约定）。**注**：新 Web 项目通过“一次性导入 SQLite”绕过，不改 `read_index`；本行仍对 CLI/直读 JSONL 的场景有效 |
-| **D67** | **采样率/带宽未落数据，素材只有 16 kHz**：NCE 切片实测 16 k/mono/s16le，`quality.band_limited` 记的是“源解码是否窄带”而不是“切片带宽”；没有 `original_sr` / `effective_bandwidth_hz` 字段 → 48 kHz 录音与素材无法做带宽可比的双轨图 | 切片头实测 16000 Hz；`BankEntry` 无采样率字段；48 k 录音的 `band_limited` 依赖 `source_sr` 传入 | S2 | 1–2d（ingest 保留原始 + 带宽检测 + 字段与限制文案） |
+| **D67** | **采样率/带宽未落数据，素材只有 16 kHz**：NCE 切片实测 16 k/mono/s16le，`quality.band_limited` 记的是“源解码是否窄带”而不是“切片带宽”；没有 `original_sr` / `effective_bandwidth_hz` 字段 → 48 kHz 录音与素材无法做带宽可比的双轨图 | 切片头实测 16000 Hz；`BankEntry` 无采样率字段；48 k 录音的 `band_limited` 依赖 `source_sr` 传入 | ~~S2~~ 🟨 部分偿还（B4） | **B4**：`audio::bandwidth`（FFT + p10 底 + 绝对 −70 dB 下限）+ `AudioInfo.{effective_bw_hz,likely_source_sr,likely_upsampled}` + `decode_native` + `voice-cli bandwidth`；实测见 `docs/audit/bandwidth-2026-11-29.md`。**B5**：ingest 把结果写进素材元信息 |
 | **D68** | **素材侧数据缺口，撑不起“三行文本 + 词块”**：21 条无中文（14 IELTS 听力 + 7 Peppa）、`ref_slow` 0/5 028、10 条无音频（`dur=0`、`src=""`）、0 条 IPA 落库、0 条逐词/音素时间戳（`BankEntry` 只有整句 `t0/t1`） | 本次实读 `D:/voice_data/bank/index.jsonl`（见 `docs/shadowing-app-plan.md` §3.2） | S2 | 2–3d（IPA 现算+缓存、词级对齐评估、zh 显式留空或补译流程、无音源条目分组） |
 
 ---
@@ -322,3 +322,11 @@
 5. **触发条件更新**：D15/D16/D21/D22/D24/D25/D27/D40 的触发条件因“独立多用户 Web 项目”**已满足**；D52 的 IELTS prompt 残留仍在。
 6. **不做**：未改动 `STATE.md`/`GOALS.md`/`CONTRACT.md`（本轮约定只更新本文件），它们的编号引用如与新表冲突，以本文件 §11 为准。
 7. **新登记 D69（当日即还）**：SKILL 0.2.0 与 workspace 0.1.0 不一致导致 `cargo test` 常红；由 `47ad2ce` 解耦为“内容版本 + 兼容区间”，`check.ps1` 全绿。
+
+## 2026-11-29 增补（B4：带宽 / 分级 / 导语）
+
+1. **D67（部分）**：`audio::bandwidth` + `decode_native` + `AudioInfo` 三个可选字段 + `voice-cli bandwidth`；
+   真实文件（16 k 素材/16 k AAC/24 k mp3/48 k 麦/48 k 录音机）判对，纯音低置信；见 `docs/audit/bandwidth-2026-11-29.md`。
+2. **D57（部分）**：`bank::material_tier` + `Tier::{label,allowed_use,not_for}`；全量索引 L-A 5004 / L-B 14 / L-C 10。
+3. **D40（部分）**：`bank::is_instruction`（`lesson/unit` + 数字）；全量命中 106 条；B5 导入落标记。
+4. **遗留**：ingest 写入（B5）、UI/API 强制（N2/N5）、44.1 k 与 32 kbps mp3 真实样本缺失（仅逻辑覆盖）。

@@ -13,11 +13,13 @@ pub mod engine;
 pub mod gop;
 pub mod plan;
 pub mod readiness;
+pub mod service;
 pub mod store;
 
 pub use assess::{AssessRequest, Assessment};
 pub use config::Config;
 pub use engine::{Engines, Transcript, Word};
+pub use service::EngineOwner;
 pub use store::{ManifestEntry, Session, Store};
 
 /// 内部统一采样率：ASR / VAD 的输入要求。

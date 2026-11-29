@@ -18,6 +18,12 @@ use anyhow::Result;
 use crate::config::Config;
 use crate::engine::vad::Segment;
 
+/// 引擎集合：ASR / TTS / VAD。
+///
+/// **并发契约（ADR-0008 D65a）**：内部都是有状态实现，**同一时刻只允许一个线程使用**。
+/// 长驻服务请用 [`crate::service::EngineOwner`]（`&mut` 独占，可 move 进 worker 线程），
+/// **不要**把本结构放进 `Arc` 后跨线程并发调用——类型上是 `Sync`，但并发推理未验证可重入，
+/// 且 `vad` 带内部状态，并发会污染片段/时间戳。
 pub struct Engines {
     pub cfg: Config,
     pub asr: Asr,

@@ -140,8 +140,14 @@ pub fn bandwidth(samples: &[f32], sr: u32) -> Bandwidth {
         }
         k -= 1;
     }
-    let eff_hz = (eff_bin as f32 * sr as f32 / n_fft as f32).round() as u32;
+    let mut eff_hz = (eff_bin as f32 * sr as f32 / n_fft as f32).round() as u32;
     let band_ratio_db = band_ratio(&power, sr, n_fft);
+
+    // 平坦宽带信号（白噪/呼吸/底噪）没有“带边”：阈值扫不到边，但频谱是平的。
+    // 这种情况把有效带宽记为 Nyquist 附近（内容确实铺满），而不是 0。
+    if eff_hz == 0 && band_ratio_db > -6.0 {
+        eff_hz = (sr as f32 / 2.0 * 0.98).round() as u32;
+    }
 
     if eff_hz == 0 {
         return Bandwidth {
@@ -175,22 +181,26 @@ pub fn bandwidth(samples: &[f32], sr: u32) -> Bandwidth {
             break;
         }
     }
-    if !likely_upsampled && sr >= 24_000 && eff_hz <= 8_500 && band_ratio_db <= -45.0 {
+    if !likely_upsampled
+        && sr >= 24_000
+        && (5_500..=8_500).contains(&eff_hz)
+        && band_ratio_db <= -45.0
+    {
         likely_upsampled = true;
     }
 
     // 置信度：
     // - Low：太短/太轻/内容带宽极窄（<15% Nyquist，如单音），不足以判断采样率；
-    // - High：有效带宽贴合某个标准档 Nyquist（±8%），或 ≥24 kHz 且高频比低频低 50 dB 以上；
-    // - 其余 Medium（低码率 mp3 的低通就落在这里，不能当断言）。
+    // - High：有效带宽贴合某个标准档 Nyquist（±15%）；
+    // - 其余 Medium（低码率 mp3 的低通、窄带内容就落在这里，不能当断言）。
     let nyq = sr as f32 / 2.0;
     let near_standard_nyquist = STANDARD_RATES.iter().any(|r| {
         let n = *r as f32 / 2.0;
-        (eff_hz as f32 - n).abs() <= (n * 0.08).max(300.0)
+        (eff_hz as f32 - n).abs() <= (n * 0.15).max(300.0)
     });
     let confidence = if frames < 5 || peak < 0.003 || (eff_hz as f32) < nyq * 0.15 {
         Confidence::Low
-    } else if near_standard_nyquist || (sr >= 24_000 && band_ratio_db <= -50.0) {
+    } else if near_standard_nyquist {
         Confidence::High
     } else {
         Confidence::Medium

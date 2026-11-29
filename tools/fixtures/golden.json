@@ -1,0 +1,53 @@
+{
+  "note": "B5c 合成 fixture 的期望区间。由 tools/gen_fixtures.py 生成音频；数值为 2026-11-29 实测，区间留出算法微调余量。",
+  "files": [
+    {
+      "file": "sine_1k_16k.wav",
+      "source_sr": 16000, "channels": 1, "duration": 0.5,
+      "band_limited": true, "peak_dbfs": [-16, -12],
+      "effective_bw_hz": [800, 1400],
+      "band_ratio_db": [-120, -60],
+      "likely_source_sr": 8000, "likely_upsampled": false, "confidence": "low"
+    },
+    {
+      "file": "silence_16k.wav",
+      "source_sr": 16000, "channels": 1, "duration": 0.5,
+      "band_limited": true, "peak_dbfs": [-130, -100],
+      "effective_bw_hz": [0, 0],
+      "band_ratio_db": [-130, -100],
+      "likely_source_sr": 16000, "likely_upsampled": false, "confidence": "low"
+    },
+    {
+      "file": "noise_16k.wav",
+      "source_sr": 16000, "channels": 1, "duration": 0.5,
+      "band_limited": true, "peak_dbfs": [-30, -22],
+      "effective_bw_hz": [7000, 8500],
+      "band_ratio_db": [-8, 2],
+      "likely_source_sr": 16000, "likely_upsampled": false, "confidence": "high"
+    },
+    {
+      "file": "native_48k.wav",
+      "source_sr": 48000, "channels": 1, "duration": 1.0,
+      "band_limited": false, "peak_dbfs": [-16, -12],
+      "effective_bw_hz": [17000, 23000],
+      "band_ratio_db": [-80, -40],
+      "likely_source_sr": 44100, "likely_upsampled": false, "confidence": "high"
+    },
+    {
+      "file": "bandlimited_48k.wav",
+      "source_sr": 48000, "channels": 1, "duration": 1.0,
+      "band_limited": false, "peak_dbfs": [-16, -12],
+      "effective_bw_hz": [6000, 8500],
+      "band_ratio_db": [-120, -50],
+      "likely_source_sr": 16000, "likely_upsampled": true, "confidence": "high"
+    },
+    {
+      "file": "stereo_44k.wav",
+      "source_sr": 44100, "channels": 2, "duration": 0.4,
+      "band_limited": false, "peak_dbfs": [-17, -13],
+      "effective_bw_hz": [1500, 3000],
+      "band_ratio_db": [-120, -60],
+      "likely_source_sr": 8000, "likely_upsampled": false, "confidence": "low"
+    }
+  ]
+}

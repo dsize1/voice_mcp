@@ -184,6 +184,9 @@ enum Cmd {
     Bandwidth {
         /// 音频路径（wav/mp3/m4a/flac/ogg）
         path: String,
+        /// 输出 JSON（便于脚本/审计）
+        #[arg(long)]
+        json: bool,
     },
     /// 清理旧会话音频（默认 dry-run；只删 takes/ 下的音频，保留 metrics/asr/md）
     Clean {
@@ -753,7 +756,7 @@ fn main() -> Result<()> {
             &scene,
         ),
         Cmd::Pinyin { text, reference } => pinyin_cmd(&text, reference.as_deref()),
-        Cmd::Bandwidth { path } => bandwidth_cmd(&path),
+        Cmd::Bandwidth { path, json } => bandwidth_cmd(&path, json),
         Cmd::Clean {
             sessions,
             older_than,
@@ -1555,9 +1558,22 @@ fn clean_cmd(cfg: &Config, sessions: bool, older_than: Option<u64>, yes: bool) -
     Ok(())
 }
 
-fn bandwidth_cmd(path: &str) -> Result<()> {
+fn bandwidth_cmd(path: &str, json: bool) -> Result<()> {
     let d = audio::decode_native(path)?;
     let bw = audio::bandwidth(&d.samples, d.sample_rate);
+    if json {
+        let v = serde_json::json!({
+            "file": path,
+            "declared_sr": d.sample_rate,
+            "channels": d.info.source_channels,
+            "duration": d.info.duration,
+            "peak_dbfs": d.info.peak_dbfs,
+            "band_limited_16k": d.info.band_limited,
+            "bandwidth": bw,
+        });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
     println!("file:               {}", path);
     println!("declared_sr:        {}", d.sample_rate);
     println!("channels:           {}", d.info.source_channels);

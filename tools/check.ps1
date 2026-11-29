@@ -45,6 +45,15 @@ try {
     else {
         Write-Host "== 跳过债务表校验（缺 python）" -ForegroundColor Yellow
     }
+    # B5c：合成音频 fixture 必须与生成脚本一致（防二进制漂移）；无第三方依赖。
+    if ($py) {
+        Invoke-Step "python tools/gen_fixtures.py --check" {
+            python tools/gen_fixtures.py --check
+        }
+    }
+    else {
+        Write-Host "== 跳过音频 fixture 校验（缺 python）" -ForegroundColor Yellow
+    }
     if ($py) {
         & python -c "import pypinyin" 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) {

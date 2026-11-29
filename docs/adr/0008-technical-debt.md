@@ -85,7 +85,7 @@
 | D19 | 无 `rust-toolchain.toml`、无 MSRV 声明 | **已还**：`rust-toolchain.toml`（stable + rustfmt/clippy）+ `Cargo.toml` `rust-version = "1.99"`（实测版本；edition 2024 理论下限 1.85 未验证） | ~~S3~~ ✅已还 | – | – |
 | D20 | 无 CI：`cargo test`/`clippy`/`fmt` 都没有门禁 | **已还（2026-11-25）**：`tools/check.ps1` + `.github/workflows/ci.yml`；GitHub Actions 在 `windows-latest` 上绿两次（`530e668` 2026-11-24、`3cf8736` 2026-11-25，run 45643953511），148 单测 + clippy `-D warnings` + fmt 全过。残留：CI 里没有音频 fixture（另记 D21） | ~~S2~~ ✅已还 | – | – |
 | D45 | **没有门禁导致 HEAD 编译失败无人发现**：`{peak_dbfs:.1f}` 在 `4f57a36` 引入后陪着 3 个提交 | `cargo build --release` 报 `unknown format trait f` | ~~S1~~ ✅已还 | – | – |
-| D21 | 回归用例 | **部分偿还（2026-11-28 补）**：新增 `crates/voice-core/tests/tts_frontend_golden.rs` —— 用**随仓库提交的 66 条 mini CMUdict** + `cases/tts-word-loss.phonemes.jsonl` golden，在 CI（无任何模型/ASR）就能抓住“某词丢了音素”（实测人为删掉 `client's` 的音素会立刻红）。原始说明：`cases/*.json` 只存断言（音频留本机，`VOICE_CASES_DIR` 指过去），`voice-cli cases` 一条命令跑全部；已覆盖 16k/48k/TTS/自由说/漏词 5 个场景。**B5c 收口（2026-11-29）**：`tools/gen_fixtures.py` 生成 6 个合成 wav（纯音/静音/白噪/原生 48k/带限 48k/44.1k 立体声）+ `tools/fixtures/golden.json`；`crates/voice-core/tests/audio_fixtures.rs` 锁解码与带宽结论；`check.ps1` 增 `gen_fixtures --check`。CI 现在有音频 fixture（仍不跑模型） | ~~S2~~ ✅已还 | – | – |
+| D21 | 回归用例 | **2026-11-28 补**：新增 `crates/voice-core/tests/tts_frontend_golden.rs` —— 用**随仓库提交的 66 条 mini CMUdict** + `cases/tts-word-loss.phonemes.jsonl` golden，在 CI（无任何模型/ASR）就能抓住“某词丢了音素”（实测人为删掉 `client's` 的音素会立刻红）。原始说明：`cases/*.json` 只存断言（音频留本机，`VOICE_CASES_DIR` 指过去），`voice-cli cases` 一条命令跑全部；已覆盖 16k/48k/TTS/自由说/漏词 5 个场景。**B5c 收口（2026-11-29）**：`tools/gen_fixtures.py` 生成 6 个合成 wav（纯音/静音/白噪/原生 48k/带限 48k/44.1k 立体声）+ `tools/fixtures/golden.json`；`crates/voice-core/tests/audio_fixtures.rs` 锁解码与带宽结论；`check.ps1` 增 `gen_fixtures --check`。CI 现在有音频 fixture（仍不跑模型） | ~~S2~~ ✅已还 | – | – |
 | D22 | `assess` 的 MCP 版与 CLI `assess_cmd` **逻辑重复**，两处维护 | 两个文件各 ~80 行 | ~~S3~~ ✅已还（2026-11-29） | – | **B3**：`voice-core::pipeline`（`AssessSpec`/`resolve`/`assess`）——统一“显式文本优先 / bank_id / native 基线 / TTS 兜底”；解码与留证仍归调用方。4 条无模型单测；9/9 录音回归；CLI 实测 native 基线 |
 | D23 | `spike` crate 在 workspace 默认成员里，`cargo build --release` 会编译 8 个二进制 | 曾提交；已用 `default-members` 修复 | ~~S3~~ ✅已还 | – | – |
 | D24 | `OkResult.detail: Option<Value>` 丢类型，输出无 schema 约束（只能在文档里写契约） | – | S3 | **已触发（HTTP API 需要响应 schema）** | 1d |
@@ -335,7 +335,7 @@
 1. **D22 已还**：`voice-core::pipeline`；MCP/CLI 共用；9/9 回归；4 条单测。
 2. **D68 部分（B5a）**：`bank::export_rows` + `export_summary` + `voice-cli bank export`；5 028 行、7.18 h、L-A 5004 / L-B 14 / L-C 10、缺 zh 21、无音频 10、导语 106；**不生成 IPA**。
 3. **D25 部分（B6）**：清理工具 + `docs/retention.md` 草案；默认 dry-run、`--older-than` 必填、只删 `sessions/*/*/takes/` 音频、跳过 `*.ref*.wav`；本机 7 天 dry-run = 175 文件 / 79.8 MB。
-4. **未做**：B5b（SQLite 导入器）属新项目；B5c fixtures；D25 的默认天数（C1）；`manifest.jsonl` 轮转。
+4. **未做 / 范围外**：B5b（SQLite 导入器）属新项目；`manifest.jsonl` 轮转（D25 残留）。B5c 与 D25 保留天数已在同日收口。
 ### 2026-11-29（三）B5c fixtures
 
 - 新增 `tools/gen_fixtures.py`（6 个合成 wav，确定性）+ `tools/fixtures/golden.json`；

@@ -1,11 +1,11 @@
-# 影子跟读 App —— 前置技术债务与模块调整（门禁 B0–B1 + 按阶段）
+# 影子跟读 App —— 前置技术债务与模块调整（B0–B6；本仓库已完成）
 
 > 状态：**本仓库前置全部收口**：B0/B1/B3/B4 ✅；B5a 导出 ✅、B5c fixtures ✅；B6 保留策略+工具 ✅。**B5b（SQLite 导入器）属新项目**，不在本仓库范围。
 > 结论：**并发=1 下，D65 不再是“服务化原语”大礼包**——core 只需“单线程独占引擎”的契约（已还）；
 > 队列/超时/取消/进度/错误分类全部归新项目 N4；配置注入、GOP 句柄化、VAD 池**不再需要**（单进程单线程）。
 >
-> 本文件是 [`shadowing-app-plan.md`](shadowing-app-plan.md) 的前置条件。**不含**新项目功能；本轮只改代码于 `voice-core::service`（新增）与两处文档注释。
-> 批次完成后更新 §7 状态看板，并把 plan §8.1 的门禁状态改为 ✅。
+> 本文件是 [`shadowing-app-plan.md`](shadowing-app-plan.md) 的前置条件。**不含**新项目功能。
+> 已落地：`service`（EngineOwner）、`pipeline`、`audio::bandwidth`、`bank::{Tier,export_rows}`、`store` 清理、`tools/fixtures`；状态见 §7。
 
 ---
 
@@ -118,23 +118,23 @@ impl EngineOwner {
 
 - `material_tier(ref_audio, text_source) -> Tier`（L-A/L-B/L-C 矩阵）；
 - `is_instruction(text) -> bool`（`Lesson \d+` 开头等）；
-- `export_rows(home) -> Vec<ExportRow>`：给新项目一次性导入（含 `has_audio / tier / instruction / ipa_estimated`）——**B5 待做**；
+- `export_rows(home) -> Vec<ExportRow>`：给新项目一次性导入（含 `has_audio / tier / instruction / ipa_estimated`）——**B5a 已做；B5b 导入器属新项目**；
 - **不改** `read_index` 语义（D66 由导入绕过）。
 
-### 2.9 `store.rs`：清理扫描（B6，**工具已完成；默认天数待 C1**）
+### 2.9 `store.rs`：清理扫描（B6，**已完成；90 天**）
 
 - `Store::open(root)` 已支持自定义根，多租户不需要改结构；
 - 新增 `scan_audio_older_than(root, days)` + `remove_candidates(items, dry_run)`；只扫 `sessions/*/*/takes/` 音频，**跳过 `*.ref*.wav`**；
 - CLI `voice-cli clean --sessions --older-than <days> [--yes]`：`--older-than` 必填、默认 dry-run。
 
-### 2.10 `tools/` 与 CI（B0/B5）
+### 2.10 `tools/` 与 CI（B0/B5c）
 
 | 工具 | 作用 | 批次 |
 |---|---|---|
 | `tools/check_debt_register.py` | 断言 D01–D69 在登记章节各出现一次（§11 映射/状态表不计） | B0 |
-| `tools/fixtures/` | 3–5 个极小 wav + `golden/*.json`（带宽/导入） | B5 |
-| `tools/gen_dsp_golden.py` | 一次性生成 golden（不进 CI，依赖 numpy） | B5 |
-| `check.ps1` | 调 `check_debt_register`；`-Models` 开关跑本地含模型回归 | B0/B5 |
+| `tools/fixtures/` | 6 个合成 wav + `golden.json`（带宽/解码/16k 派生） | B5c |
+| `tools/gen_fixtures.py` | 生成/校验上述 wav（`--check` 进 CI） | B5c |
+| `check.ps1` | 调 `check_debt_register` + `gen_fixtures --check`；`-Models` 跑本地含模型回归 | B0/B5c |
 
 ### 2.11 资源预算（并发=1，**估算，待实测**）
 
@@ -170,7 +170,7 @@ impl EngineOwner {
 | **B1** | `EngineOwner` 单线程契约 + 文档 + 2 单测 | 0.5d | ☑ 完成（`check.ps1` 全绿） |
 | **合计** | – | **1d** | ☑ 全部完成 |
 
-> B0 + B1 均已完成 ⇒ **门禁完成**。B3–B6 按阶段并行，不阻塞 N1。
+> B0 + B1 均已完成 ⇒ **门禁完成**；B3–B6 也已完成（B5b 属新项目）。
 
 ### 3.2 按阶段前置（不阻塞 N1，可与 N1 并行）
 
@@ -267,7 +267,7 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 
 ## 6. 交付给新项目的交接物
 
-1. `voice-core` 固定 commit（B0/B1/B4 完成；B3/B5/B6 按阶段）；
+1. `voice-core` 固定 commit **`9c37a75`**（B0/B1/B3/B4/B5a/B5c/B6 完成；B5b 属新项目）；
 2. **`EngineOwner` 契约**（§2.1）：worker 线程独占；不要 `Arc<Engines>`；
 3. 资源预算（§2.11）：默认 ~0.8 GB / 5 s take ~0.4–1.1 s CPU；深度（whisper+GOP）~3.2 GB；
    （带宽/分级实测见 `docs/audit/bandwidth-2026-11-29.md`）
@@ -280,13 +280,13 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 
 | 批次 | 状态 | commit | 完成日期 | 证据（命令/文件） |
 |---|---|---|---|---|
-| B0 债表完整性 | ☑ 完成（69/69） | –（本地改动） | 2026-11-28 | `python tools/check_debt_register.py` → OK；`--selftest` 5/5；已接入 `check.ps1` |
-| B1 单线程契约 | ☑ 完成（门禁全绿，D69 已还） | –（本地改动） | 2026-11-28 | `crates/voice-core/src/service.rs`；`check.ps1` 全绿（211 单测 + golden + doctest） |
+| B0 债表完整性 | ☑ 完成（69/69） | `ee836f7` | 2026-11-28 | `python tools/check_debt_register.py` → OK；`--selftest` 5/5；已接入 `check.ps1` |
+| B1 单线程契约 | ☑ 完成（门禁全绿，D69 已还） | `71438bd` | 2026-11-28 | `crates/voice-core/src/service.rs`；`check.ps1` 全绿（226 单测 + audio_fixtures + doctest） |
 | ~~B2~~ | ⏹ 取消（并发=1 不需要） | – | 2026-11-28 | 本文 §2.5 |
-| B3 pipeline | ☑ 完成（9/9 回归） | –（本地改动） | 2026-11-29 | `voice-core/src/pipeline.rs`；`voice-cli cases` 9/9 |
-| B4 带宽/分级/导语 | ☑ 完成（226 单测；真实文件审计） | –（本地改动） | 2026-11-29 | `audio/bandwidth.rs`；`cargo test -p voice-core`；`docs/audit/bandwidth-2026-11-29.md` |
-| B5 导入器 + fixtures | ✅ a/c 完成；b 属新项目 | –（本地改动） | 2026-11-29 | `voice-cli bank export`；`cargo test -p voice-core --test audio_fixtures`；`gen_fixtures --check` |
-| B6 保留策略 + 清理 | ☑ 完成（90 天/只删音频/跳过 ref） | –（本地改动） | 2026-11-29 | `voice-cli clean` dry-run；`docs/retention.md`（已确认） |
+| B3 pipeline | ☑ 完成（9/9 回归） | `8caebde` | 2026-11-29 | `voice-core/src/pipeline.rs`；`voice-cli cases` 9/9 |
+| B4 带宽/分级/导语 | ☑ 完成（226 单测；真实文件审计） | `ff21519` | 2026-11-29 | `audio/bandwidth.rs`；`cargo test -p voice-core`；`docs/audit/bandwidth-2026-11-29.md` |
+| B5 导入器 + fixtures | ✅ a/c 完成；b 属新项目 | `8caebde` + `ca7bc13` | 2026-11-29 | `voice-cli bank export`；`cargo test -p voice-core --test audio_fixtures`；`gen_fixtures --check` |
+| B6 保留策略 + 清理 | ☑ 完成（90 天/只删音频/跳过 ref） | `8caebde` | 2026-11-29 | `voice-cli clean` dry-run；`docs/retention.md`（已确认） |
 
 **门禁状态**：B0 ☑ + B1 ☑ ⇒ **门禁完成，N1 可以开始**。
 

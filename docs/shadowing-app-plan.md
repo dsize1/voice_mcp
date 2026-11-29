@@ -1,10 +1,10 @@
 # 影子跟读可视化 Web App —— 落地方案（独立项目 / 多用户 / 队列版）
 
 > 状态：**Proposed / 未开工**。本文件是产品与架构方案，**不含代码改动**；前置技术债务与模块调整已拆到独立文档。
-> **前置门禁：[`shadowing-prerequisites.md`](shadowing-prerequisites.md) — B0（债表脚本）+ B1（并发=1 的 `EngineOwner` 契约）均已完成。N1 可以开始。**
+> **前置门禁：[`shadowing-prerequisites.md`](shadowing-prerequisites.md) — 本仓库前置 B0/B1/B3/B4/B5a/B5c/B6 全部完成（B5b 属新项目）。N1 可以开始。**
 > 本仓库文档改动：新增本文件与前置文档，另按现状修复了 `docs/adr/0008-technical-debt.md`。
 > 输入：`D:/download/影子跟读应用架构设计方案.md`（v1.0）+ `D:/download/compressed-images-1795705037067/`（4 张参考截图）
-> 基线：`voice_mcp_service@47ad2ce`（2026-11-28），债务表已按现状重排为 D01–D69。
+> 基线：`voice_mcp_service@9c37a75`（2026-11-29），债务表已按现状重排为 D01–D69。
 > 性能数字全部来自本仓库既有实测（`docs/STATE.md` / ADR）；**本轮没有重跑基准**，需要新测的项见前置文档 B4 审计（带宽）与 N4（冷启动、并发、RSS）及 plan N3（DSP 性能）。
 
 ---
@@ -17,7 +17,7 @@
 | 2 | **多用户** | 从第一天就有 `user` 与所有权隔离；MVP = **单节点多用户**（多用户 ≠ 多节点） |
 | 3 | MVP 用 **SQLite + Redis** | **Q1=B：Redis 做队列硬依赖**（Streams + consumer group；SQLite 存任务状态/结果）；Redis 需 AOF + 启动重建；`docker-compose` 中 Redis 必需；实施 +3–5 人日 |
 | 4 | **需要持久化** | 录音（48 kHz 原始 + 16 kHz 派生）、转写、指标、词级 diff、GOP/韵律**全部落盘落库**；波形/频谱矩阵**也落盘**（内容寻址缓存，可重算、可清） |
-| 5 | 复用 MCP 服务已有能力，**先清理前置债务** | 复用 `voice-core` **库**，不调 MCP 进程；门禁 B0/B1 与 B3/B4/B5a 已完成，见 [`shadowing-prerequisites.md`](shadowing-prerequisites.md) |
+| 5 | 复用 MCP 服务已有能力，**先清理前置债务** | 复用 `voice-core` **库**，不调 MCP 进程；B0/B1/B3/B4/B5a/B5c/B6 已完成，见 [`shadowing-prerequisites.md`](shadowing-prerequisites.md) |
 | 6 | **素材支持添加** | 共享目录（从 `bank` 一次性导入 5 028 条，只读）+ 用户私有素材（上传/切句/审核）；管理员可发布到共享 |
 | 7 | 采样率能否从音频判断 | **能判断“声明采样率”和“有效带宽”，不能还原“原始采样率”**（详见 §4） |
 | 8 | 跟读录音用 **48 kHz** | 浏览器按 48 kHz 采集并**原样保存**；分析前由服务端重采样到 16 kHz（ASR/VAD/GOP 的唯一输入域） |
@@ -327,7 +327,7 @@ data/
 
 本文件**不重复**记录债务处置、模块级改动、契约签名与批次验收，统一放在：
 
-> **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**（门禁 B0+B1 均 ✅；B4 ✅；B3/B5/B6 按阶段）
+> **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**（B0–B6：本仓库已完成；B5b 属新项目）
 
 一句话版本：**并发=1** 只需 `voice-core::service::EngineOwner`（`&mut` 独占 + `Send`，已完成）；`pipeline` 去重（建议）；补 `audio::bandwidth`、`material_tier`、`instruction`、导入器与 CI fixture；保留策略与清理。配置注入/GOP 句柄化/VAD 池**不需要**。
 
@@ -538,13 +538,15 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 | **前置门禁** | B0（债表脚本）+ B1（单线程契约） | **1**（均已完成） | – |
 | N1 | 新仓库骨架、账号/权限、CI、compose 骨架 | 2.5 | B1 ✅（B0 可并行） |
 | N2 | 素材域（导入/上传/切句/审核/tier/带宽） | 3.5 | N1、B5a ✅、B5b（新项目） |
-| N3 | DSP + 渲染产物 + 缓存 | 2.5 | N1、B5c（fixtures，可并行） |
+| N3 | DSP + 渲染产物 + 缓存 | 2.5 | N1、B5c ✅ |
 | N4 | 队列（Redis Streams）+ 分析 + 持久化（并发=1，180 s） | 7 | N1/N3、B1 ✅ |
 | N5 | 前端（双轨/播放/onset 对齐/评分摘要） | 4.5 | N2/N3/N4 |
 | N6 | 浏览器录音（48 k，最长 3 min） | 3.5 | N5 |
 | N7 | 生命周期/配额/运维/compose（Redis 必需） | 3 | N4/N6、B6 ✅ |
 | N8 | 评分（词级 diff + GOP + 韵律，**MVP 必需**） | 4 | N5、Q5 |
 | **合计** | N1–N8（MVP 含评分） | **≈30–33**（Redis +3–5、3 min +2 已计入） | — |
+
+> 前置 B0–B6 已全部完成（B5b 除外，属新项目）；上表只含新项目阶段。
 
 > 估算前提：1 名熟悉本仓库的开发者；含测试与验收；不含需求反复与美术设计。
 

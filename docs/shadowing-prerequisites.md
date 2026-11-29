@@ -1,6 +1,6 @@
 # 影子跟读 App —— 前置技术债务与模块调整（门禁 B0–B1 + 按阶段）
 
-> 状态：**B0/B1/B3/B4 已完成；B5a 导出/报告 ✅；B6 工具+策略 ✅（默认 90 天，2026-11-29 确认）**；B5b 属新项目，B5c fixtures 待做。
+> 状态：**本仓库前置全部收口**：B0/B1/B3/B4 ✅；B5a 导出 ✅、B5c fixtures ✅；B6 保留策略+工具 ✅。**B5b（SQLite 导入器）属新项目**，不在本仓库范围。
 > 结论：**并发=1 下，D65 不再是“服务化原语”大礼包**——core 只需“单线程独占引擎”的契约（已还）；
 > 队列/超时/取消/进度/错误分类全部归新项目 N4；配置注入、GOP 句柄化、VAD 池**不再需要**（单进程单线程）。
 >
@@ -41,7 +41,7 @@
 | **D17** 加载失败不缓存 | 每次失败重付加载 | 不挡 | **转出**：`EngineOwner` 由适配器持有，重试/退避在适配器（N4） | 转出 | ➡️ |
 | **D15** 全局 `Mutex<Engines>` | 串行 | 不挡（并发=1 就是串行） | **不还**：保持现状；新项目用 `EngineOwner` 独占，不经过 MCP 的锁 | 取消 | ⏹ |
 | **D22** assess 编排重复 | MCP/CLI 各 ~80 行 | 不挡 | **B3（已做）**：`voice-core::pipeline`；MCP/CLI 共用 | 按阶段 | ☑ |
-| **D21** CI 无音频 fixture | CI 只能跑无音频 | N3 的 DSP/带宽 | **B5c**：3–5 个极小 wav + golden（B5a 已给导出报告） | 按阶段 | ☐ |
+| **D21** CI 无音频 fixture | CI 只能跑无音频 | N3 的 DSP/带宽 | **B5c（已做）**：6 个合成 wav + `golden.json` + 集成测试 + `gen_fixtures --check` | 按阶段 | ☑ |
 | **D67** 采样率/带宽未落数据 | 只有 `source_sr`；素材只 16 k | N2/N3 | **B4（已做）**：`audio::bandwidth` + `AudioInfo` 字段 + `decode_native` + CLI | 按阶段 | ☑ |
 | **D57** 材料分级 | 素材侧无 tier | N2/N5 | **B4（已做）**：`material_tier()` + `allowed_use/not_for` | 按阶段 | ☑ |
 | **D40** 教材导语噪声 | “Lesson X”进正文，影响 MCP diff | N2/N8 | **B4（已做）**：`is_instruction` 规则；B5 导入落标记 | 按阶段 | ☑ |
@@ -178,11 +178,11 @@ impl EngineOwner {
 |---|---|---|---|---|
 | **B3** | `pipeline` 抽离 + MCP/CLI 迁移 | 2d | N4/N8 | ☑（见 §4） |
 | **B4** | `audio::bandwidth` + `material_tier` + `instruction` | 2d | N2/N3 | ☑（见 §4） |
-| **B5** | **a** `export_rows` + 报告（已做）；**b** SQLite 导入器（新项目）；**c** fixtures/golden | 2d | N2/N3 | 🟨（a ☑；b/c ☐） |
+| **B5** | **a** `export_rows` + 报告 ✅；**b** SQLite 导入器（新项目）；**c** fixtures/golden ✅ | 2d | N2/N3 | ✅（a/c 已做；b 属新项目） |
 | **B6** | 保留策略 + `voice-cli clean`（dry-run 默认） | 1d | N7 | ☑（90 天已确认；manifest 轮转另记） |
 | ~~B2~~ | ~~Config 注入/GOP 句柄化/VAD 池~~ | 0 | **取消**（并发=1 不需要；移 N4 适配器） | ⏹ |
 
-> 按阶段批次剩余 **≈1d**（仅 B5c fixtures）；B5b 随新项目。
+> **按阶段批次已全部完成**；B5b 随新项目。
 
 ---
 
@@ -217,13 +217,16 @@ impl EngineOwner {
 - 验收：**只新增字段**（默认 `None` 时 JSON 不变）；无模型 CI 可跑。
 - 遗留：44.1k 与 32kbps mp3 无真实样本（仅逻辑覆盖）；B5 负责把带宽/tier/导语写进素材元信息。
 
-### B5 导入器 + fixtures（2d，**a 已完成；b 属新项目；c 待做**）
+### B5 导入器 + fixtures（2d，**a/c 已完成；b 属新项目**）
 
 - **B5a（☑）**：`bank::export_rows` / `export_summary` + `voice-cli bank export --out ... --summary ...`；
   实测 5 028 行：L-A 5004 / L-B 14 / L-C 10、缺 zh 21、无音频 10、导语 106、7.18 h。
   不生成 IPA（按需现算）；JSONL 一行一条，字段含 `tier/instruction/has_audio/src_rel`。
 - **B5b（☐，新项目）**：SQLite schema + 导入器（幂等、抽样校验）；本仓库不做。
-- **B5c（☐）**：极小 wav fixtures + golden（DSP/带宽/导入）进 CI。
+- **B5c（☑）**：`tools/gen_fixtures.py` 生成 6 个合成 wav（1 kHz 纯音 / 静音 / 白噪 / 原生 48 k /
+  带限 48 k / 44.1 k 立体声）+ `tools/fixtures/golden.json`；`crates/voice-core/tests/audio_fixtures.rs`
+  锁“源采样率/声道/时长/band_limited/有效带宽/likely_sr/上采样/置信度 + 16 k 派生时长”；
+  `check.ps1` 增 `gen_fixtures.py --check`（防二进制漂移）。无模型、CI 可跑。
 
 ### B6 保留策略 + 清理（1d，**已完成**）
 
@@ -268,7 +271,7 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 2. **`EngineOwner` 契约**（§2.1）：worker 线程独占；不要 `Arc<Engines>`；
 3. 资源预算（§2.11）：默认 ~0.8 GB / 5 s take ~0.4–1.1 s CPU；深度（whisper+GOP）~3.2 GB；
    （带宽/分级实测见 `docs/audit/bandwidth-2026-11-29.md`）
-4. `tools/fixtures/`（B5）+ 导入报告；
+4. `tools/fixtures/` + `golden.json`（B5c）+ 导入报告（B5a）；
 5. 保留策略（B6）。
 
 ---
@@ -282,7 +285,7 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 | ~~B2~~ | ⏹ 取消（并发=1 不需要） | – | 2026-11-28 | 本文 §2.5 |
 | B3 pipeline | ☑ 完成（9/9 回归） | –（本地改动） | 2026-11-29 | `voice-core/src/pipeline.rs`；`voice-cli cases` 9/9 |
 | B4 带宽/分级/导语 | ☑ 完成（226 单测；真实文件审计） | –（本地改动） | 2026-11-29 | `audio/bandwidth.rs`；`cargo test -p voice-core`；`docs/audit/bandwidth-2026-11-29.md` |
-| B5 导入器 + fixtures | 🟨 a 导出/报告 ☑；b/c ☐ | –（本地改动） | 2026-11-29 | `voice-cli bank export`（5028 行/7.18h） |
+| B5 导入器 + fixtures | ✅ a/c 完成；b 属新项目 | –（本地改动） | 2026-11-29 | `voice-cli bank export`；`cargo test -p voice-core --test audio_fixtures`；`gen_fixtures --check` |
 | B6 保留策略 + 清理 | ☑ 完成（90 天/只删音频/跳过 ref） | –（本地改动） | 2026-11-29 | `voice-cli clean` dry-run；`docs/retention.md`（已确认） |
 
 **门禁状态**：B0 ☑ + B1 ☑ ⇒ **门禁完成，N1 可以开始**。

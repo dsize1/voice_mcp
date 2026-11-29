@@ -355,17 +355,17 @@ data/
 
 ### 8.1 前置条件（独立文档）
 
-**门禁状态：B0 ✅ + B1 ✅ → 门禁完成，N1 可以开始；B3 ✅（pipeline）；B4 ✅（带宽/分级/导语）；B5a ✅（素材导出）；B6 ✅（90 天保留策略 + clean 工具）。**
+**门禁状态：B0 ✅ + B1 ✅ → 门禁完成，N1 可以开始；B3 ✅（pipeline）；B4 ✅（带宽/分级/导语）；B5a ✅（素材导出）；B5c ✅（音频 fixtures）；B6 ✅（90 天保留策略 + clean 工具）→ 本仓库前置全部完成。**
 
 债务处置、模块级改动、契约签名与批次验收，统一见：
 
 > **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**
 
 - **全局门禁**：B0（债表脚本）+ B1（单线程契约，已完成）= 1d；
-- **按阶段前置（不阻塞 N1）**：**B3 ✅**（pipeline 去重）；**B4 ✅**（带宽/分级/导语）；**B5a ✅**（导出/报告）→ N2；B5b（SQLite 导入器）随新项目；B5c fixtures → N3；**B6 ✅**（90 天保留策略 + `clean`）→ N7；
+- **按阶段前置（不阻塞 N1）**：**B3 ✅**（pipeline 去重）；**B4 ✅**（带宽/分级/导语）；**B5a ✅**（导出/报告）→ N2；B5b（SQLite 导入器）随新项目；B5c ✅（fixtures/golden）；**B6 ✅**（90 天保留策略 + `clean`）→ N7；
 - 取消：原 B2（配置注入/GOP 句柄化/VAD 池）在并发=1 下不需要。
 
-**落地后**：把本行状态改为 `✅ 已完成（YYYY-MM-DD，commit …）`，并按实际工时更新 §12。
+**前置已于 2026-11-29 全部完成**（本仓库）；B5b 属新项目。
 
 ### 8.2 新项目阶段（每阶段都有测试 + 验收 + 退出）
 
@@ -545,7 +545,6 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 | N7 | 生命周期/配额/运维/compose（Redis 必需） | 3 | N4/N6、B6 ✅ |
 | N8 | 评分（词级 diff + GOP + 韵律，**MVP 必需**） | 4 | N5、Q5 |
 | **合计** | N1–N8（MVP 含评分） | **≈30–33**（Redis +3–5、3 min +2 已计入） | — |
-| 并行 | B5c fixtures（B3/B4/B5a ✅） | ≈1（见前置文档） | — |
 
 > 估算前提：1 名熟悉本仓库的开发者；含测试与验收；不含需求反复与美术设计。
 

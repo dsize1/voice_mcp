@@ -2,7 +2,7 @@
 
 <!-- debt-register: D01-D69 -->
 
-- 状态：Accepted（活文档，每还一条就更新；最后更新 **2026-11-29（二）**：**B3/B5a/B6 收口（pipeline 去重 / 素材导出 / 清理工具）**；**B4**（带宽/分级/导语）此前已收口；此前 **D65 按「分析并发=1」拆分收口**——D65a（core 线程所有权契约）已还，D65b（超时/取消/进度/错误分类/队列）移交新项目 N4；此前已还原被误删的 31 条正文（D15–D40、D42–D45、D54、D59 旧编号）并按现状重排；新登记 D65–D68。已还：D01–D03/D05/D07/D08/D12/D13/D18/D19/D20/D23/D28/D32/D37/D39/D45/D46/D47/D48/D49/D51/D54/D56/**D59（登记页误删事故）**/**D60（Sidecar 生命周期）**/**D62（LTS）**/**D65a（单线程引擎所有权契约）**/**D69（门禁版本契约）**/**D22（pipeline 去重）**；部分偿还：D04/D21/D25（B6 工具+策略草案）/D40（B4 规则）/D52/D53/D57（B4 core 规则）/D67（B4 检测+字段）/D68（B5a 导出）；暂不偿还：D58（验证链路）、D63（多音字音素门禁）；未还：D06/D09/D10/D11/D14/D16/D17/D22/D24/D25/D26/D27/D29–D31/D33/D34/D35/D36/D38/D41/D42/D43/D44/D50/D55/**D61（混说音质）**/**D64（sidecar 与 100% Rust）**/D66（D15 因并发=1 取消；D69 已随 `47ad2ce` 收口）
+- 状态：Accepted（活文档，每还一条就更新；最后更新 **2026-11-29（三）**：**B5c fixtures 收口，本仓库前置全部完成**；此前 B3/B5a/B6、B4、D65a 与登记页还原已收口。已还：D01–D03/D05/D07/D08/D12/D13/D18/D19/D20/**D21**/D22/D23/D28/D32/D37/D39/D45/D46/D47/D48/D49/D51/D54/D56/**D59（登记页误删事故）**/**D60（Sidecar 生命周期）**/**D62（LTS）**/**D65a（单线程引擎所有权契约）**/**D69（门禁版本契约）**；部分偿还：D04/D25（B6 工具+策略；manifest 未轮转）/D40（B4 规则）/D52/D53/D57（B4 core 规则）/D67（B4 检测+字段）/D68（B5a 导出）；暂不偿还：D58（验证链路）/D63（多音字音素门禁）；已转出（新项目）：D16（分析超时/取消）/D17（加载失败重试）/D24（API schema）/D66（SQLite 导入）；未还：D06/D09/D10/D11/D14/D26/D27/D29–D31/D33/D34/D35/D36/D38/D41/D42/D43/D44/D50/D55/**D61（混说音质）**/**D64（sidecar 与 100% Rust）**（D15 因并发=1 取消；D69 已随 `47ad2ce` 收口）
 - 日期：2026-11-19（2026-11-28 修复登记页并重排编号）
 - 相关：ADR-0001（运行时路线）、ADR-0006（评测边界）、ADR-0007（韵律与 GOP）、ADR-0011（TTS 前端）
 
@@ -85,7 +85,7 @@
 | D19 | 无 `rust-toolchain.toml`、无 MSRV 声明 | **已还**：`rust-toolchain.toml`（stable + rustfmt/clippy）+ `Cargo.toml` `rust-version = "1.99"`（实测版本；edition 2024 理论下限 1.85 未验证） | ~~S3~~ ✅已还 | – | – |
 | D20 | 无 CI：`cargo test`/`clippy`/`fmt` 都没有门禁 | **已还（2026-11-25）**：`tools/check.ps1` + `.github/workflows/ci.yml`；GitHub Actions 在 `windows-latest` 上绿两次（`530e668` 2026-11-24、`3cf8736` 2026-11-25，run 45643953511），148 单测 + clippy `-D warnings` + fmt 全过。残留：CI 里没有音频 fixture（另记 D21） | ~~S2~~ ✅已还 | – | – |
 | D45 | **没有门禁导致 HEAD 编译失败无人发现**：`{peak_dbfs:.1f}` 在 `4f57a36` 引入后陪着 3 个提交 | `cargo build --release` 报 `unknown format trait f` | ~~S1~~ ✅已还 | – | – |
-| D21 | 回归用例 | **部分偿还（2026-11-28 补）**：新增 `crates/voice-core/tests/tts_frontend_golden.rs` —— 用**随仓库提交的 66 条 mini CMUdict** + `cases/tts-word-loss.phonemes.jsonl` golden，在 CI（无任何模型/ASR）就能抓住“某词丢了音素”（实测人为删掉 `client's` 的音素会立刻红）。原始说明：`cases/*.json` 只存断言（音频留本机，`VOICE_CASES_DIR` 指过去），`voice-cli cases` 一条命令跑全部；已覆盖 16k/48k/TTS/自由说/漏词 5 个场景。仍缺：没有**合成** fixture（正弦/噪声），CI 里无法无音频跑 decode/flow | S2 | **已触发（新项目 DSP/API 需要决定性输入）** | 2h |
+| D21 | 回归用例 | **部分偿还（2026-11-28 补）**：新增 `crates/voice-core/tests/tts_frontend_golden.rs` —— 用**随仓库提交的 66 条 mini CMUdict** + `cases/tts-word-loss.phonemes.jsonl` golden，在 CI（无任何模型/ASR）就能抓住“某词丢了音素”（实测人为删掉 `client's` 的音素会立刻红）。原始说明：`cases/*.json` 只存断言（音频留本机，`VOICE_CASES_DIR` 指过去），`voice-cli cases` 一条命令跑全部；已覆盖 16k/48k/TTS/自由说/漏词 5 个场景。**B5c 收口（2026-11-29）**：`tools/gen_fixtures.py` 生成 6 个合成 wav（纯音/静音/白噪/原生 48k/带限 48k/44.1k 立体声）+ `tools/fixtures/golden.json`；`crates/voice-core/tests/audio_fixtures.rs` 锁解码与带宽结论；`check.ps1` 增 `gen_fixtures --check`。CI 现在有音频 fixture（仍不跑模型） | ~~S2~~ ✅已还 | – | – |
 | D22 | `assess` 的 MCP 版与 CLI `assess_cmd` **逻辑重复**，两处维护 | 两个文件各 ~80 行 | ~~S3~~ ✅已还（2026-11-29） | – | **B3**：`voice-core::pipeline`（`AssessSpec`/`resolve`/`assess`）——统一“显式文本优先 / bank_id / native 基线 / TTS 兜底”；解码与留证仍归调用方。4 条无模型单测；9/9 录音回归；CLI 实测 native 基线 |
 | D23 | `spike` crate 在 workspace 默认成员里，`cargo build --release` 会编译 8 个二进制 | 曾提交；已用 `default-members` 修复 | ~~S3~~ ✅已还 | – | – |
 | D24 | `OkResult.detail: Option<Value>` 丢类型，输出无 schema 约束（只能在文档里写契约） | – | S3 | **已触发（HTTP API 需要响应 schema）** | 1d |
@@ -336,3 +336,9 @@
 2. **D68 部分（B5a）**：`bank::export_rows` + `export_summary` + `voice-cli bank export`；5 028 行、7.18 h、L-A 5004 / L-B 14 / L-C 10、缺 zh 21、无音频 10、导语 106；**不生成 IPA**。
 3. **D25 部分（B6）**：清理工具 + `docs/retention.md` 草案；默认 dry-run、`--older-than` 必填、只删 `sessions/*/*/takes/` 音频、跳过 `*.ref*.wav`；本机 7 天 dry-run = 175 文件 / 79.8 MB。
 4. **未做**：B5b（SQLite 导入器）属新项目；B5c fixtures；D25 的默认天数（C1）；`manifest.jsonl` 轮转。
+### 2026-11-29（三）B5c fixtures
+
+- 新增 `tools/gen_fixtures.py`（6 个合成 wav，确定性）+ `tools/fixtures/golden.json`；
+  `crates/voice-core/tests/audio_fixtures.rs` 锁解码/带宽/16 k 派生；`check.ps1` 增 `--check`。
+- **D21 已还**：CI 现在有无模型的音频 fixture（仍不跑 decode/flow 的模型部分，避免依赖模型）。
+- 本仓库前置（B0/B1/B3/B4/B5a/B5c/B6）全部完成；B5b 属新项目。

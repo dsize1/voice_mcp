@@ -1,0 +1,285 @@
+# 影子跟读 App —— 前置技术债务与模块调整（门禁 B0–B1 + 按阶段）
+
+> 状态：**B0 + B1 均已完成**（门禁全绿）。N1 可以开始；B3–B6 按阶段并行。
+> 结论：**并发=1 下，D65 不再是“服务化原语”大礼包**——core 只需“单线程独占引擎”的契约（已还）；
+> 队列/超时/取消/进度/错误分类全部归新项目 N4；配置注入、GOP 句柄化、VAD 池**不再需要**（单进程单线程）。
+>
+> 本文件是 [`shadowing-app-plan.md`](shadowing-app-plan.md) 的前置条件。**不含**新项目功能；本轮只改代码于 `voice-core::service`（新增）与两处文档注释。
+> 批次完成后更新 §7 状态看板，并把 plan §8.1 的门禁状态改为 ✅。
+
+---
+
+## 0. 判定口径
+
+一个批次算「完成」必须同时满足：
+
+1. **代码**：`cargo fmt` / `clippy -D warnings` 无新增告警；
+2. **测试**：新增单测（**无模型也能跑**）+ 现有单测全绿（当前 209 + 2 = 211）；
+3. **行为不变**：MCP 工具名/参数/返回字段不破坏；CLI 现有命令关键字段不变；
+4. **证据**：§7 记录 commit、命令、关键数字；
+5. **文档**：ADR-0008 对应行更新。
+
+**三类批次**（关键区分）：
+
+| 类型 | 含义 | 是否阻塞 N1 |
+|---|---|---|
+| **门禁** | 不做就无法安全复用 core | 是 |
+| **按阶段** | 只阻塞某个功能阶段（N2/N3/N7） | 否（可与 N1 并行） |
+| **取消/转出** | 并发=1 后不需要，或归新项目 | 否 |
+
+---
+
+## 1. 债务 → 障碍 → 处置
+
+> 编号以 `docs/adr/0008-technical-debt.md` 为准。D65 已按并发=1 拆分：D65a 已还、D65b 转 N4。
+
+| 债务 | 障碍（现状） | 挡住 | 处置 | 类型 | 状态 |
+|---|---|---|---|---|---|
+| **D65a** 引擎并发契约缺失 | `Engines` 内有状态；`assess` 直接用 `Engines.vad`；只在 MCP 整段 `Mutex` 里用过 | N4 | **B1（已做）**：`voice-core::service::EngineOwner`（`&mut self` 独占 + `Send` 断言 + `Engines` 文档约束） | 门禁 | ☑ |
+| **D65b** 任务超时/取消/进度/错误分类/队列 | 属于 job 层，不是 core 能力 | N4 | **转出**：新项目 N4（SQLite 队列 + 单 worker；取消=丢结果；进度=阶段边界；错误在 API 层映射） | 转出 | ➡️ N4 |
+| **D16** `record`/`play` 无取消 | CLI 阻塞 | 不挡 Web | **拆分**：分析超时/取消→N4；`record`/`play` 的取消仍属 CLI（单独排期） | 转出/延后 | ➡️ |
+| **D17** 加载失败不缓存 | 每次失败重付加载 | 不挡 | **转出**：`EngineOwner` 由适配器持有，重试/退避在适配器（N4） | 转出 | ➡️ |
+| **D15** 全局 `Mutex<Engines>` | 串行 | 不挡（并发=1 就是串行） | **不还**：保持现状；新项目用 `EngineOwner` 独占，不经过 MCP 的锁 | 取消 | ⏹ |
+| **D22** assess 编排重复 | MCP/CLI 各 ~80 行 | 不挡 | **B3（建议，可并行）**：抽 `voice-core::pipeline`；不抽的风险是新项目写第三份、口径漂移 | 按阶段 | ☐ |
+| **D21** CI 无音频 fixture | CI 只能跑无音频 | N3 的 DSP/带宽 | **B5（按阶段）**：3–5 个极小 wav + golden | 按阶段 | ☐ |
+| **D67** 采样率/带宽未落数据 | 只有 `source_sr`；素材只 16 k | N2/N3 | **B4（按阶段）**：`audio::bandwidth` + 字段 | 按阶段 | ☐ |
+| **D57** 材料分级 | 素材侧无 tier | N2/N5 | **B4（按阶段）**：`material_tier()` + `allowed_use/not_for` | 按阶段 | ☐ |
+| **D40** 教材导语噪声 | “Lesson X”进正文，影响 MCP diff | N2/N8 | **B4（按阶段）**：`instruction` 派生规则（读取时判定） | 按阶段 | ☐ |
+| **D66** 索引全量解析 | 每请求解析 2.9 MB | N2 | **B5（按阶段）**：一次性导入 SQLite；不改 `read_index` | 按阶段 | ☐ |
+| **D68** 素材数据缺口 | 21 条无 zh；0 IPA；10 条无音频 | N2/N5 | **B5（按阶段）**：导入报告 + `has_audio/zh/ipa` 规则 | 按阶段 | ☐ |
+| **D25** 无保留策略 | `sessions/` 无轮转 | N7 | **B6（按阶段）**：策略 + `voice-cli clean`（dry-run 默认） | 按阶段 | ☐ |
+| **D24** 输出无 schema | `detail: Option<Value>` | N1 客户端 | **转出**：API 层用 serde 模型；MCP 契约不动 | 转出 | ➡️ |
+| **D27** profile 无 schema | `learner.json` 仅散文 | 不挡 MVP | **延后**（N8 接入档案时） | 延后 | 🅿️ |
+| **D59** 登记页误删 | 31 条正文丢失 | – | **已完成**（2026-11-28） | 门禁 | ☑ |
+
+---
+
+## 2. 模块调整（只列真实需要动 core 的）
+
+### 2.1 `voice-core::service`：单线程引擎所有权（B1，**已完成**）
+
+并发=1 的结论：**不需要** `VoiceService`/信号量/`JobCtx`/`AnalyzeError`。只需要把“一个线程独占 `Engines`”写进类型：
+
+```rust
+pub struct EngineOwner { engines: Engines }
+impl EngineOwner {
+    pub fn load(cfg: Config) -> Result<Self>;
+    pub fn engines(&self) -> &Engines;                 // 只读；禁止跨线程做推理
+    pub fn with<T>(&mut self, f: impl FnOnce(&Engines) -> Result<T>) -> Result<T>;
+}
+```
+
+- `&mut self` ⇒ 同一时刻只有一个调用方；`EngineOwner: Send` ⇒ 可 move 进专用 worker 线程；
+- `Engines` 文档加警告：**不要** `Arc` 跨线程并发（类型上 `Sync` 能过，但推理未验证可重入、VAD 有状态）；
+- 证据：`crates/voice-core/src/service.rs`、`engine/mod.rs` 文档；
+- 测试：`service::tests::engine_owner_is_send`、`with_is_exclusive_but_reusable`（2 条，`cargo test -p voice-core` 已过）；
+- **明确不做**（归 N4）：并发配额、超时、取消、进度、类型化错误、队列。
+
+### 2.2 `voice-core::pipeline`（B3，建议，不阻塞 N1）
+
+把 MCP/CLI 重复的“解码→取参考→assess→留证”抽成纯编排；**留证不进 pipeline**（由调用方写 `Store`）。
+不做的代价：新项目会写第三份，容易出现“同一个词在 MCP 与 Web 判定不同”的漂移。
+测试：编排顺序（无参考不跑 diff/gop）；含模型时对比 `metrics.json` 关键字段（本地，CI 跳过）。
+
+### 2.3 `engine/mod.rs`：只加文档约束（**已完成**）
+
+`Engines` 结构体注释写明“同一时刻一个线程；长驻服务用 `EngineOwner`；不要 `Arc` 跨线程”。
+不新增信号量、不改 GOP 静态、不改配置加载。
+
+### 2.4 `engine/vad.rs`：不需要改
+
+并发=1 时 VAD 天然不并发；`EngineOwner` 独占已经覆盖。**不引入池**。
+（若未来并发>1，再按“每 worker 一个 Vad / 注入”处理，并重开一条债。）
+
+### 2.5 `config.rs` / `gop/mod.rs`：不需要改
+
+单进程单线程下，`VOICE_*` 环境变量 + 进程级 GOP 静态都成立；容器部署在进程启动前设 env 即可。
+**取消原 B2**（配置注入/GOP 句柄化/预热）：等真要多实例或多 worker 时再立项。
+
+### 2.6 `assess/mod.rs`：不需要改
+
+并发=1 + 取消=“跑完丢结果” ⇒ 不需要 `assess_with_ctx`。
+若 N4 后来要求“ASR 阶段/音素阶段”细粒度进度，再单独评估（会动 MCP/CLI 调用点）。
+
+### 2.7 `audio/`：采样率与带宽（B4，按阶段）
+
+新增 `pub fn bandwidth(samples: &[f32], sr: u32) -> Bandwidth`：
+
+- 10 ms 帧、Hann 窗、归一化；
+- `f_eff`：从 Nyquist 向下找第一个 `> noise_floor + 6 dB` 的频点（噪声底取帧能量 p10）；
+- `band_ratio_db = 10log10(E[8k,12k]/E[0,4k])`（sr<24k 退化 `E[6k,8k]/E[0,4k]`）；
+- 输出 `effective_bw_hz / band_ratio_db / likely_source_sr / likely_upsampled / confidence`；
+- 阈值由 5 个 fixture 标定（16 k 原生 / 16 k→48 k 上采样 / 44.1 k mp3 / 48 k 录音 / 32 kbps mp3），常量注释“用哪 5 个样本标定”；
+- 纯函数、无模型、CI 可跑。
+
+### 2.8 `bank/`：分级 + 导语 + 导出（B4/B5，按阶段）
+
+- `material_tier(ref_audio, text_source) -> Tier`（L-A/L-B/L-C 矩阵）；
+- `is_instruction(text) -> bool`（`Lesson \d+` 开头等）；
+- `export_rows(home) -> Vec<ExportRow>`：给新项目一次性导入（含 `has_audio / tier / instruction / ipa_estimated`）；
+- **不改** `read_index` 语义（D66 由导入绕过）。
+
+### 2.9 `store.rs`：清理扫描（B6，按阶段）
+
+- `Store::open(root)` 已支持自定义根，多租户不需要改结构；
+- 新增 `scan_older_than(root, days) -> Vec<PathBuf>` + `remove_paths(paths, dry_run)`；
+- CLI `voice-cli clean --sessions --older-than <days> [--yes]`，默认 dry-run。
+
+### 2.10 `tools/` 与 CI（B0/B5）
+
+| 工具 | 作用 | 批次 |
+|---|---|---|
+| `tools/check_debt_register.py` | 断言 D01–D69 在登记章节各出现一次（§11 映射/状态表不计） | B0 |
+| `tools/fixtures/` | 3–5 个极小 wav + `golden/*.json`（带宽/导入） | B5 |
+| `tools/gen_dsp_golden.py` | 一次性生成 golden（不进 CI，依赖 numpy） | B5 |
+| `check.ps1` | 调 `check_debt_register`；`-Models` 开关跑本地含模型回归 | B0/B5 |
+
+### 2.11 资源预算（并发=1，**估算，待实测**）
+
+> 来自模型体积 + STATE 的 RTF 实测；本轮**没有**采样 RSS。N4 开工前补一条 `tools/bench_web.ps1` 测峰值 RSS 与端到端延迟。
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| SenseVoice int8 | 239 MB 文件 / ~0.25–0.30 GB RSS | 启动加载 |
+| Kokoro + voices | 354 MB / ~0.38–0.42 GB | 启动加载 |
+| Silero VAD | 2 MB / ~10 MB | 启动加载 |
+| ONNX Runtime + 代码 | ~0.1 GB | — |
+| **基础常驻** | **~0.75–0.85 GB** | 无参考文本 |
+| **Whisper turbo（第二引擎）** | 1 035 MB / **~1.05–1.1 GB** | **首次 `assess` 带 reference 且非中文自动加载（D49）** |
+| **GOP 音素 CTC** | 1 260 MB / ~1.3 GB | 首次 `with_gop=true` |
+| **全部常驻** | **~3.1–3.3 GB** | 深度分析 |
+| 单请求瞬时 | 10–60 MB | 60 s 音频 + fbank + 对齐矩阵 |
+| CPU / 5 s take | SenseVoice ~65 ms；whisper 未标定（粗估 0.3–1.0 s）；GOP 0.2–0.25 s；VAD/flow/diff 30–80 ms | 默认跟读 ~0.4–1.1 s CPU；+GOP ~0.6–1.4 s |
+| 线程 | 每次 ASR/GOP `num_threads=4` | 单 worker 下不抢核 |
+| 磁盘 / 次 | 48 k 30 s ≈ 2.9 MB + 16 k ≈ 0.96 MB + 频谱 ~0.16 MB/5 s | 配额与保留期相关 |
+
+**结论**：并发=1 的瓶颈是 **CPU 与 whisper 的隐性加载（1.1 GB）**，不是 worker 数。
+默认分析建议只跑 SenseVoice；`深度分析`（whisper 复核 + GOP）显式开启，串行走同一 worker。
+
+---
+
+## 3. 批次：门禁 vs 按阶段
+
+### 3.1 全局门禁（N1 前）
+
+| 批次 | 内容 | 预估 | 状态 |
+|---|---|---|---|
+| **B0** | `check_debt_register.py` + `check.ps1` 接入 | 0.5d | ☑ 完成（69/69） |
+| **B1** | `EngineOwner` 单线程契约 + 文档 + 2 单测 | 0.5d | ☑ 完成（`check.ps1` 全绿） |
+| **合计** | – | **1d** | ☑ 全部完成 |
+
+> B0 + B1 均已完成 ⇒ **门禁完成**。B3–B6 按阶段并行，不阻塞 N1。
+
+### 3.2 按阶段前置（不阻塞 N1，可与 N1 并行）
+
+| 批次 | 内容 | 预估 | 阻塞 | 状态 |
+|---|---|---|---|---|
+| **B3** | `pipeline` 抽离 + MCP/CLI 迁移（建议） | 2d | N4/N8（不含也能跑，但会三份逻辑） | ☐ |
+| **B4** | `audio::bandwidth` + `material_tier` + `instruction` | 2d | N2/N3 | ☐ |
+| **B5** | `bank::export_rows` + 导入器 + fixtures/golden | 2d | N2/N3 | ☐ |
+| **B6** | 保留策略 + `voice-cli clean` | 1d | N7 | ☐ |
+| ~~B2~~ | ~~Config 注入/GOP 句柄化/VAD 池~~ | 0 | **取消**（并发=1 不需要；移 N4 适配器） | ⏹ |
+
+> 按阶段批次合计 **7d**（B3–B6），不计入门禁；如果需要“N1 前全部清完”，总计 **8d**。
+
+---
+
+## 4. 每批次的测试与验收
+
+### B0 债表完整性（0.5d）
+
+- 交付：`tools/check_debt_register.py`；`check.ps1` 调用；ADR-0008 状态同步。
+- 测试：临时构造缺条/重号文件 → 非零；真实文件 → 0。
+- 验收：输出 `69/69`；CI 绿。
+- 退出：**任何提交都不能在“表缺行”的状态下进 main**。
+
+### B1 单线程契约（0.5d，已完成）
+
+- 交付：`crates/voice-core/src/service.rs`（`EngineOwner`）、`lib.rs` 导出、`Engines` 文档警告。
+- 测试：`cargo test -p voice-core service::` → 2 passed；`cargo clippy --all-targets --release -- -D warnings` → 0 警告。
+- 验收：`EngineOwner: Send` 编译断言通过；`&mut self` 独占；无行为变更（MCP/CLI 未改）。
+- 门禁：`check.ps1` 全绿（211 单测 + golden + `skills_metadata` 新契约 + `service.rs` doctest）。
+
+### B3 pipeline（2d，建议）
+
+- 测试：编排顺序（无参考跳过 diff/gop；取消在 decode 前生效用 fake）。
+- 验收（本地含模型）：9 条录音回归全绿；3 条素材 `assess` 的 `metrics.json` 与旧实现逐字段相等（浮点 ±1e-6）；MCP 8 工具 schema 快照不变。
+
+### B4 带宽/分级/导语（2d）
+
+- 测试：5 个 fixture 的 `likely_source_sr` 分类表；静音/超短/立体声边界；tier 8 组矩阵；`is_instruction` 6 例。
+- 验收：M4（plan 的采样率判定）本地复核；**只新增字段**，不改 `assess` 现有输出。
+- 退出：无模型 CI 可跑；阈值常量注明标定样本。
+
+### B5 导入器 + fixtures（2d）
+
+- 测试：导入 5 028 条 ≤60 s；二次导入幂等；抽样 20 条字段一致；缺 zh/无音频/无 IPA 计数与 plan §3.2 一致；fixtures 进 CI。
+- 验收：导入报告落 `docs/audit/`；新项目 N2 直接消费。
+
+### B6 保留策略 + 清理（1d）
+
+- 测试：时钟注入扫描；dry-run 不删；`--yes` 幂等；只删匹配模式的会话目录。
+- 验收：策略文档签字；本机 `sessions/` dry-run 抽查 10 条。
+- 退出：新项目 N7 的 purge 语义与策略逐条对齐。
+
+---
+
+## 5. 回归与回滚
+
+### 5.1 每批必跑
+
+```bash
+powershell -File tools/check.ps1
+VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases   # 9 条，需模型
+./target/release/voice-cli.exe assess <take> --bank-id nce2/02/003 --with-gop     # 冒烟
+```
+
+回滚：每批一个独立 commit；B1 是新增模块 + 文档，回滚不影响任何现有路径。
+数据兼容：`metrics.json` 只增字段；`learner.json` 不在本清单内改动。
+
+### 5.2 版本契约问题（已解决，D69）
+
+2026-11-28 曾出现：`skills_metadata` 断言 `SKILL.metadata.version == CARGO_PKG_VERSION`，而 `87dfe6c` 把 SKILL 升到 0.2.0、workspace 仍是 0.1.0 → `cargo test` 红。
+
+- 解决：`47ad2ce` 把契约改为 **“内容版本（semver）+ 服务兼容区间”**，测试名
+  `every_skill_declares_a_valid_content_version_and_service_range`；不再要求两个版本号相等。
+- 现状：`Cargo.toml` 0.1.0、SKILL 0.2.0 保持不变，`check.ps1` **全绿**。
+- 本文不再有“已知既有失败”；B1 的验收可写“全绿”。
+
+---
+
+## 6. 交付给新项目的交接物
+
+1. `voice-core` 固定 commit（B0/B1 完成；B3–B6 按阶段）；
+2. **`EngineOwner` 契约**（§2.1）：worker 线程独占；不要 `Arc<Engines>`；
+3. 资源预算（§2.11）：默认 ~0.8 GB / 5 s take ~0.4–1.1 s CPU；深度（whisper+GOP）~3.2 GB；
+4. `tools/fixtures/`（B5）+ 导入报告；
+5. 保留策略（B6）。
+
+---
+
+## 7. 状态看板
+
+| 批次 | 状态 | commit | 完成日期 | 证据（命令/文件） |
+|---|---|---|---|---|
+| B0 债表完整性 | ☑ 完成（69/69） | –（本地改动） | 2026-11-28 | `python tools/check_debt_register.py` → OK；`--selftest` 5/5；已接入 `check.ps1` |
+| B1 单线程契约 | ☑ 完成（门禁全绿，D69 已还） | –（本地改动） | 2026-11-28 | `crates/voice-core/src/service.rs`；`check.ps1` 全绿（211 单测 + golden + doctest） |
+| ~~B2~~ | ⏹ 取消（并发=1 不需要） | – | 2026-11-28 | 本文 §2.5 |
+| B3 pipeline | ☐ | – | – | – |
+| B4 带宽/分级/导语 | ☐ | – | – | – |
+| B5 导入器 + fixtures | ☐ | – | – | – |
+| B6 保留策略 + 清理 | ☐ | – | – | – |
+
+**门禁状态**：B0 ☑ + B1 ☑ ⇒ **门禁完成，N1 可以开始**。
+
+---
+
+## 8. 与 plan 的边界
+
+| 内容 | 放哪 |
+|---|---|
+| 债务编号、处置、模块级改动、契约、批次、回归 | **本文件** |
+| 产品形态、数据模型、队列语义、HTTP API、前端、验收 M1–M16、风险 R1–R21、待裁定 Q1–Q15 | `shadowing-app-plan.md` |
+| 每条债的证据/触发条件/历史 | `docs/adr/0008-technical-debt.md` |
+
+> ID 约定：债务 `Dxx`，批次 `Bx`，新项目阶段 `Nx`，验收 `Mx`，风险 `Rx`，待裁定 `Qx`。

@@ -739,42 +739,29 @@ impl VoiceServer {
             };
 
             let lang = p.lang.clone().unwrap_or_else(|| "auto".into());
-            // 素材库参考：有真人原声就用它当基线/韵律参考（TTS 只作兜底）
-            let bank_ref = match p.bank_id.as_deref() {
-                Some(id) => match voice_core::bank::reference_for(
-                    std::path::Path::new(&app.cfg.data_dir),
-                    id,
-                )? {
-                    Some(r) => Some(r),
-                    None => return Err(anyhow::anyhow!("素材库里没有 id={id}（先跑 bank list）")),
-                },
-                None => None,
+            // 参考文本/基线选择统一在 voice-core::pipeline（B3）
+            let spec = voice_core::pipeline::AssessSpec {
+                reference: p.reference.as_deref(),
+                bank_id: p.bank_id.as_deref(),
+                lang: &lang,
+                engine: p.engine.as_deref(),
+                with_gop: p.with_gop,
+                with_prosody: p.with_prosody,
+                cross_check: p.cross_check,
+                baseline_tts: p.baseline_tts,
+                reference_audio: p.reference_audio.as_deref(),
             };
-            let reference_owned = p
-                .reference
-                .clone()
-                .or_else(|| bank_ref.as_ref().map(|r| r.text.clone()));
-            let baseline_audio = bank_ref.as_ref().and_then(|r| r.native_audio.clone());
-            let baseline_tts = p.baseline_tts && baseline_audio.is_none();
-            let assessment = app.with_engines(|e| {
-                voice_core::assess::assess(
+            let prepared = app.with_engines(|e| {
+                voice_core::pipeline::assess(
                     e,
-                    voice_core::AssessRequest {
-                        cross_check: p.cross_check,
-                        samples: &decoded.samples,
-                        sample_rate: decoded.sample_rate,
-                        lang: &lang,
-                        engine: p.engine.as_deref(),
-                        reference: reference_owned.as_deref(),
-                        source_sr: Some(decoded.info.source_sr),
-                        with_gop: p.with_gop,
-                        baseline_tts,
-                        with_prosody: p.with_prosody,
-                        baseline_audio: baseline_audio.as_deref(),
-                        reference_audio: p.reference_audio.as_deref(),
-                    },
+                    &decoded.samples,
+                    decoded.sample_rate,
+                    decoded.info.source_sr,
+                    std::path::Path::new(&app.cfg.data_dir),
+                    &spec,
                 )
             })?;
+            let assessment = prepared.assessment;
 
             // 留证：metrics + 转写。同一 take 重复评测时把上一份 metrics 留成 .prev
             let metrics_path = session.dir.join("takes").join(format!("{prefix}.metrics.json"));

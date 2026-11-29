@@ -10,6 +10,7 @@ pub mod subtitle;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::assess::{diff, lrc, normalize};
@@ -175,6 +176,102 @@ impl BankEntry {
     pub fn instruction(&self) -> bool {
         is_instruction(&self.text)
     }
+}
+
+/// 导出给新项目的一次性导入行（B5a）。
+///
+/// **不生成 IPA**：需要 CMUdict + G2P，且 5 028 条会产生大量 `lts` 标记；
+/// IPA 交给新项目按需现算（D68）。
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportRow {
+    pub id: String,
+    pub corpus: String,
+    pub kind: String,
+    pub text: String,
+    pub zh: String,
+    pub t0: f32,
+    pub t1: f32,
+    pub dur: f32,
+    pub level: u8,
+    pub words: usize,
+    pub wpm: f32,
+    pub tags: Vec<String>,
+    /// 相对 `$VOICE_HOME` 的切片路径（空 = 无音频，如 IELTS prompt）
+    pub src_rel: String,
+    pub has_audio: bool,
+    pub ref_audio: String,
+    pub text_source: String,
+    pub tier: Tier,
+    pub instruction: bool,
+    pub ipa: Option<String>,
+    pub ipa_estimated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ExportSummary {
+    pub total: usize,
+    pub by_tier: BTreeMap<String, usize>,
+    pub by_corpus: BTreeMap<String, usize>,
+    pub missing_zh: usize,
+    pub no_audio: usize,
+    pub instruction: usize,
+    pub total_hours: f32,
+}
+
+/// 把 `bank/index.jsonl` 映射成导出行（不写文件、不依赖模型）。
+pub fn export_rows(home: &Path) -> Result<Vec<ExportRow>> {
+    let rows = read_index(home)?;
+    Ok(rows
+        .into_iter()
+        .map(|e| {
+            let has_audio = !e.src.trim().is_empty() && home.join(&e.src).is_file();
+            ExportRow {
+                tier: material_tier(&e.ref_audio, &e.text_source),
+                instruction: is_instruction(&e.text),
+                has_audio,
+                id: e.id,
+                corpus: e.corpus,
+                kind: e.kind,
+                text: e.text,
+                zh: e.zh,
+                t0: e.t0,
+                t1: e.t1,
+                dur: e.dur,
+                level: e.level,
+                words: e.words,
+                wpm: e.wpm,
+                tags: e.tags,
+                src_rel: e.src,
+                ref_audio: e.ref_audio,
+                text_source: e.text_source,
+                ipa: None,
+                ipa_estimated: false,
+            }
+        })
+        .collect())
+}
+
+pub fn export_summary(rows: &[ExportRow]) -> ExportSummary {
+    let mut s = ExportSummary {
+        total: rows.len(),
+        ..Default::default()
+    };
+    for r in rows {
+        *s.by_tier.entry(r.tier.label().to_string()).or_insert(0) += 1;
+        *s.by_corpus.entry(r.corpus.clone()).or_insert(0) += 1;
+        if r.zh.trim().is_empty() {
+            s.missing_zh += 1;
+        }
+        if !r.has_audio {
+            s.no_audio += 1;
+        }
+        if r.instruction {
+            s.instruction += 1;
+        }
+        s.total_hours += r.dur;
+    }
+    s.total_hours = (s.total_hours / 3600.0 * 100.0).round() / 100.0;
+    s
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2402,5 +2499,110 @@ mod tier_tests {
         ] {
             assert!(!is_instruction(no), "should NOT be instruction: {no}");
         }
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(
+        id: &str,
+        audio: &str,
+        text: &str,
+        zh: &str,
+        ref_audio: &str,
+        text_source: &str,
+    ) -> serde_json::Value {
+        json!({
+            "id": id,
+            "corpus": "nce",
+            "kind": "read_aloud",
+            "ref_audio": ref_audio,
+            "book": "NCE1",
+            "lesson": "001",
+            "seq": 1,
+            "text": text,
+            "zh": zh,
+            "t0": 0.0,
+            "t1": 3.0,
+            "dur": 3.0,
+            "words": 4,
+            "wpm": 80.0,
+            "level": 1,
+            "src": audio,
+            "ref_slow": null,
+            "quality": {
+                "line_sim": 1.0,
+                "asr": "sense-voice",
+                "band_limited": false,
+                "lrc_fit_scale": 1.0,
+                "speech_ratio": 0.8
+            },
+            "tags": ["lesson_header"],
+            "text_source": text_source
+        })
+    }
+
+    #[test]
+    fn export_rows_maps_tier_audio_and_instruction() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::create_dir_all(home.join("bank")).unwrap();
+        std::fs::create_dir_all(home.join("nce1")).unwrap();
+        std::fs::write(home.join("nce1/a.wav"), b"x").unwrap();
+
+        let rows = [
+            entry(
+                "nce1/001/001",
+                "nce1/a.wav",
+                "Lesson 1 Excuse me!",
+                "你好",
+                "native",
+                "lrc",
+            ),
+            entry(
+                "ielts/x/001",
+                "nce1/missing.wav",
+                "Right, Judy.",
+                "",
+                "native",
+                "asr",
+            ),
+            entry(
+                "ielts/custom/p1",
+                "",
+                "Where is your hometown?",
+                "",
+                "tts",
+                "book",
+            ),
+        ];
+        let body = rows.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(
+            "
+",
+        );
+        std::fs::write(home.join("bank/index.jsonl"), body).unwrap();
+
+        let out = export_rows(home).unwrap();
+        assert_eq!(out.len(), 3);
+        assert!(out[0].has_audio);
+        assert_eq!(out[0].tier, Tier::La);
+        assert!(out[0].instruction);
+        assert!(!out[1].has_audio, "文件不存在 → has_audio=false");
+        assert_eq!(out[1].tier, Tier::Lb);
+        assert!(!out[2].has_audio);
+        assert_eq!(out[2].tier, Tier::Lc);
+        assert!(out[0].ipa.is_none());
+
+        let s = export_summary(&out);
+        assert_eq!(s.total, 3);
+        assert_eq!(s.no_audio, 2);
+        assert_eq!(s.missing_zh, 2);
+        assert_eq!(s.instruction, 1);
+        assert_eq!(s.by_tier.get("L-A"), Some(&1));
+        assert_eq!(s.by_tier.get("L-B"), Some(&1));
+        assert_eq!(s.by_tier.get("L-C"), Some(&1));
     }
 }

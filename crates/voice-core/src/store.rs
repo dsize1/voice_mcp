@@ -398,6 +398,108 @@ pub fn finish_take(store: &Store, entry: ManifestEntry) -> Result<()> {
     Ok(())
 }
 
+/// 清理候选：只针对 `sessions/<date>/<session>/takes/` 下的**音频**文件。
+#[derive(Debug, Clone)]
+pub struct CleanCandidate {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+fn is_audio(path: &Path) -> bool {
+    // TTS / 真人参考音（`*.ref_norm.wav` / `*.ref_slow.wav` / `*.ref.wav`）是评测基线，
+    // 删了就无法复现旧结论 → 清理时**永远跳过**。
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.contains(".ref"))
+    {
+        return false;
+    }
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "wav" | "mp3" | "m4a" | "flac" | "ogg"
+    )
+}
+
+fn walk_audio(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            walk_audio(&p, out);
+        } else if is_audio(&p) {
+            out.push(p);
+        }
+    }
+}
+
+/// 扫描 `sessions/<date>/<session>/takes/` 下早于 `days` 天的音频文件。
+///
+/// **只扫描音频**：`metrics.json` / `asr.json` / `.md` / `manifest.jsonl` 不动。
+pub fn scan_audio_older_than(root: &Path, days: u64) -> Result<Vec<CleanCandidate>> {
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(days.saturating_mul(86_400)))
+        .context("时间下溢：days 过大")?;
+    let base = root.join("sessions");
+    let mut files = Vec::new();
+    let Ok(dates) = std::fs::read_dir(&base) else {
+        return Ok(Vec::new());
+    };
+    for date in dates.flatten() {
+        if !date.path().is_dir() {
+            continue;
+        }
+        let Ok(sessions) = std::fs::read_dir(date.path()) else {
+            continue;
+        };
+        for sess in sessions.flatten() {
+            let takes = sess.path().join("takes");
+            if !takes.is_dir() {
+                continue;
+            }
+            let mut found = Vec::new();
+            walk_audio(&takes, &mut found);
+            for p in found {
+                let Ok(meta) = p.metadata() else { continue };
+                let Ok(modified) = meta.modified() else {
+                    continue;
+                };
+                if modified < cutoff {
+                    files.push(CleanCandidate {
+                        path: p,
+                        bytes: meta.len(),
+                    });
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+/// 删除候选文件；`dry_run=true` 只返回数量。文件不存在视为已删（幂等）。
+pub fn remove_candidates(items: &[CleanCandidate], dry_run: bool) -> Result<usize> {
+    let mut removed = 0usize;
+    for it in items {
+        if dry_run {
+            removed += 1;
+            continue;
+        }
+        match std::fs::remove_file(&it.path) {
+            Ok(()) => removed += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("删除失败: {}", it.path.display())),
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,5 +605,57 @@ mod tests {
         assert_eq!(store.read_manifest().unwrap().len(), 1);
         assert_eq!(store.last_take().unwrap(), src);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn backdate(p: &Path, days: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+        let t = SystemTime::now() - Duration::from_secs(days * 86_400);
+        f.set_times(std::fs::FileTimes::new().set_modified(t))
+            .unwrap();
+    }
+
+    #[test]
+    fn scans_only_old_audio_in_takes_and_deletes_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let takes = root.join("sessions/2020-01-01/000000_drill/takes");
+        std::fs::create_dir_all(&takes).unwrap();
+
+        let audio = takes.join("001_drill.raw48000.wav");
+        let metrics = takes.join("001_drill.metrics.json");
+        let md = takes.join("001_drill.md");
+        let outside = root.join("sessions/2020-01-01/000000_drill/outside.wav");
+        let reference = takes.join("001_drill.ref_norm.wav");
+        for p in [&audio, &metrics, &md, &outside, &reference] {
+            std::fs::write(p, b"x").unwrap();
+            backdate(p, 10);
+        }
+
+        let items = scan_audio_older_than(root, 5).unwrap();
+        assert_eq!(items.len(), 1, "只应命中 takes/ 下的旧录音；参考音不删");
+        assert!(items[0].path.ends_with("001_drill.raw48000.wav"));
+
+        assert_eq!(remove_candidates(&items, true).unwrap(), 1);
+        assert!(audio.exists(), "dry-run 不删");
+
+        assert_eq!(remove_candidates(&items, false).unwrap(), 1);
+        assert!(!audio.exists());
+        assert!(metrics.exists(), "metrics 必须保留");
+        assert!(md.exists(), "md 必须保留");
+        assert!(outside.exists(), "takes/ 之外的音频不删");
+        assert!(reference.exists(), "*.ref*.wav 是基线，必须保留");
+
+        // 幂等：再删一次不报错
+        assert_eq!(remove_candidates(&items, false).unwrap(), 0);
+        // 新文件不命中
+        let fresh = takes.join("002_drill.wav");
+        std::fs::write(&fresh, b"x").unwrap();
+        assert!(scan_audio_older_than(root, 5).unwrap().is_empty());
     }
 }

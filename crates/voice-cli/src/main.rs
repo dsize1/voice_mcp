@@ -185,6 +185,18 @@ enum Cmd {
         /// 音频路径（wav/mp3/m4a/flac/ogg）
         path: String,
     },
+    /// 清理旧会话音频（默认 dry-run；只删 takes/ 下的音频，保留 metrics/asr/md）
+    Clean {
+        /// 只处理 sessions/（当前唯一支持的清理范围）
+        #[arg(long)]
+        sessions: bool,
+        /// 早于 N 天（**必填**，没有默认值，避免误删）
+        #[arg(long)]
+        older_than: Option<u64>,
+        /// 真删（默认只打印）
+        #[arg(long)]
+        yes: bool,
+    },
     /// 监视录音目录，新录音自动导入 + 转写（Win11 录音机 / 手机传回均可）
     Watch {
         /// 覆盖监视目录（默认取配置里的 Win11 录音机目录）
@@ -351,6 +363,15 @@ enum BankCmd {
     },
     /// 统计：条数/时长/难度分布/标签排行/quarantine 数
     Stats,
+    /// 导出素材索引（JSONL，含 tier/instruction/has_audio；不生成 IPA）
+    Export {
+        /// 输出 JSONL 路径
+        #[arg(long)]
+        out: String,
+        /// 同时输出汇总 JSON
+        #[arg(long)]
+        summary: Option<String>,
+    },
     /// 按 focus 取材：给 Skill 用（默认排除导语/片段）
     Pick {
         /// focus 标签，可重复：--tag theta_to_s --tag final_consonant_drop
@@ -592,6 +613,7 @@ fn main() -> Result<()> {
                 Ok(())
             }
             BankCmd::Stats => bank_stats(&cfg),
+            BankCmd::Export { out, summary } => bank_export(&cfg, &out, summary.as_deref()),
             BankCmd::Plan {
                 learner,
                 minutes,
@@ -732,6 +754,11 @@ fn main() -> Result<()> {
         ),
         Cmd::Pinyin { text, reference } => pinyin_cmd(&text, reference.as_deref()),
         Cmd::Bandwidth { path } => bandwidth_cmd(&path),
+        Cmd::Clean {
+            sessions,
+            older_than,
+            yes,
+        } => clean_cmd(&cfg, sessions, older_than, yes),
         Cmd::Watch { dir, lang } => watch(&cfg, dir.as_deref(), &lang),
         Cmd::TtsProbe { text } => tts_probe(&cfg, &text),
         Cmd::TtsAudit {
@@ -1497,6 +1524,37 @@ fn rec(
 /// 两种用法：
 /// - `pinyin "我觉得很好"` → 逐字读音（多音字列出全部候选）
 /// - `pinyin "<ASR 转写>" --reference "<原句>"` → 声母/韵母/声调哪一层不同 + 混淆统计
+fn clean_cmd(cfg: &Config, sessions: bool, older_than: Option<u64>, yes: bool) -> Result<()> {
+    if !sessions {
+        bail!("目前只支持 `clean --sessions`（不碰素材库/模型目录）");
+    }
+    let days = older_than.context("必须显式给 `--older-than <days>`（没有默认值，避免误删）")?;
+    let items = voice_core::store::scan_audio_older_than(Path::new(&cfg.data_dir), days)?;
+    let total: u64 = items.iter().map(|i| i.bytes).sum();
+    if items.is_empty() {
+        println!("没有早于 {days} 天的会话音频。");
+        return Ok(());
+    }
+    println!(
+        "命中 {} 个音频文件，共 {:.1} MB（sessions/*/*/takes/）：",
+        items.len(),
+        total as f64 / 1024.0 / 1024.0
+    );
+    for i in items.iter().take(20) {
+        println!("  {}", i.path.display());
+    }
+    if items.len() > 20 {
+        println!("  ...（其余 {} 个）", items.len() - 20);
+    }
+    if !yes {
+        println!("dry-run：没有删除。确认后加 `--yes`（metrics/asr/md 会保留）。");
+        return Ok(());
+    }
+    let n = voice_core::store::remove_candidates(&items, false)?;
+    println!("已删除 {n} 个音频文件；metrics/asr/md/manifest 保留。");
+    Ok(())
+}
+
 fn bandwidth_cmd(path: &str) -> Result<()> {
     let d = audio::decode_native(path)?;
     let bw = audio::bandwidth(&d.samples, d.sample_rate);
@@ -1632,24 +1690,7 @@ fn assess_cmd(
     bank_id: Option<&str>,
     scene: &str,
 ) -> Result<()> {
-    // 素材库参考：文本来自索引；有真人原声切片就当基线/韵律参考（TTS 只作兜底）
-    let bank_ref = match bank_id {
-        Some(id) => match voice_core::bank::reference_for(Path::new(&cfg.data_dir), id)? {
-            Some(r) => Some(r),
-            None => return Err(anyhow::anyhow!("素材库里没有 id={id}（先跑 bank list）")),
-        },
-        None => None,
-    };
-    let reference = reference.or(bank_ref.as_ref().map(|r| r.text.as_str()));
-    let baseline_audio_owned = bank_ref.as_ref().and_then(|r| r.native_audio.clone());
-    if let Some(r) = &bank_ref
-        && r.native_audio.is_none()
-    {
-        eprintln!(
-            "[assess] {} 是 {} 素材（无真人原声）→ 基线只能用 TTS，结论按“与合成示范的差异”解读",
-            r.id, r.ref_audio
-        );
-    }
+    // 参考文本/基线选择统一在 voice-core::pipeline（B3），这里只负责解码与留证。
     let store = Store::open(&cfg.data_dir)?;
     let src = resolve_path(&store, path)?;
     // 与 MCP assess 一致：源在 sessions/ 内就地写回，不复制、不新建会话
@@ -1680,23 +1721,36 @@ fn assess_cmd(
     };
 
     let engines = Engines::load(cfg.clone())?;
-    let a = voice_core::assess::assess(
+    let spec = voice_core::pipeline::AssessSpec {
+        reference,
+        bank_id,
+        lang,
+        engine,
+        with_gop,
+        with_prosody,
+        cross_check,
+        // CLI 旧行为：开了 GOP 且没有真人基线时，允许 TTS 兜底
+        baseline_tts: with_gop,
+        reference_audio,
+    };
+    let prepared = voice_core::pipeline::assess(
         &engines,
-        voice_core::AssessRequest {
-            samples: &decoded.samples,
-            sample_rate: decoded.sample_rate,
-            lang,
-            engine,
-            reference,
-            source_sr: Some(decoded.info.source_sr),
-            with_gop,
-            baseline_tts: with_gop && baseline_audio_owned.is_none(), // 有真人参考就不合成 TTS
-            with_prosody,
-            cross_check,
-            baseline_audio: baseline_audio_owned.as_deref(),
-            reference_audio,
-        },
+        &decoded.samples,
+        decoded.sample_rate,
+        decoded.info.source_sr,
+        Path::new(&cfg.data_dir),
+        &spec,
     )?;
+    if let Some(r) = &prepared.resolved.bank_ref
+        && r.native_audio.is_none()
+    {
+        eprintln!(
+            "[assess] {} 是 {} 素材（无真人原声）→ 基线只能用 TTS，结论按“与合成示范的差异”解读",
+            r.id, r.ref_audio
+        );
+    }
+    let reference = prepared.resolved.reference.clone();
+    let a = prepared.assessment;
 
     let metrics_path = session
         .dir
@@ -1720,7 +1774,7 @@ fn assess_cmd(
             &feedback,
             format!(
                 "# 反馈 · {prefix}\n\n<!-- Agent 在这里写本轮反馈；结构：问题 / 怎么改 / 示范 / 再来一次 -->\n\n- 参考文本：{}\n- 识别结果：{}\n",
-                reference.unwrap_or("(未提供，仅语流分析)"),
+                reference.as_deref().unwrap_or("(未提供，仅语流分析)"),
                 a.transcript.text
             ),
         )?;
@@ -3380,6 +3434,40 @@ fn bank_plan(
     } else {
         print!("{}", plan.to_markdown());
     }
+    Ok(())
+}
+
+fn bank_export(cfg: &Config, out: &str, summary_path: Option<&str>) -> Result<()> {
+    let home = Path::new(&cfg.data_dir);
+    let rows = voice_core::bank::export_rows(home)?;
+    let body = rows
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join(
+            "
+",
+        );
+    std::fs::write(
+        out,
+        format!(
+            "{body}
+"
+        ),
+    )?;
+    let summary = voice_core::bank::export_summary(&rows);
+    let text = serde_json::to_string_pretty(&summary)?;
+    println!("{text}");
+    if let Some(p) = summary_path {
+        std::fs::write(
+            p,
+            format!(
+                "{text}
+"
+            ),
+        )?;
+    }
+    eprintln!("[bank export] {} 行 → {}", rows.len(), out);
     Ok(())
 }
 

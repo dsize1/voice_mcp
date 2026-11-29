@@ -2,7 +2,7 @@
 
 <!-- debt-register: D01-D69 -->
 
-- 状态：Accepted（活文档，每还一条就更新；最后更新 **2026-11-29**：**B4 收口（带宽检测 + 材料分级 + 导语规则）**；此前 **D65 按「分析并发=1」拆分收口**——D65a（core 线程所有权契约）已还，D65b（超时/取消/进度/错误分类/队列）移交新项目 N4；此前已还原被误删的 31 条正文（D15–D40、D42–D45、D54、D59 旧编号）并按现状重排；新登记 D65–D68。已还：D01–D03/D05/D07/D08/D12/D13/D18/D19/D20/D23/D28/D32/D37/D39/D45/D46/D47/D48/D49/D51/D54/D56/**D59（登记页误删事故）**/**D60（Sidecar 生命周期）**/**D62（LTS）**/**D65a（单线程引擎所有权契约）**/**D69（门禁版本契约）**；部分偿还：D04/D21/D40（B4 规则）/D52/D53/D57（B4 core 规则）/D67（B4 检测+字段）；暂不偿还：D58（验证链路）、D63（多音字音素门禁）；未还：D06/D09/D10/D11/D14/D16/D17/D22/D24/D25/D26/D27/D29–D31/D33/D34/D35/D36/D38/D41/D42/D43/D44/D50/D55/**D61（混说音质）**/**D64（sidecar 与 100% Rust）**/D66/D68（D15 因并发=1 取消；D69 已随 `47ad2ce` 收口）
+- 状态：Accepted（活文档，每还一条就更新；最后更新 **2026-11-29（二）**：**B3/B5a/B6 收口（pipeline 去重 / 素材导出 / 清理工具）**；**B4**（带宽/分级/导语）此前已收口；此前 **D65 按「分析并发=1」拆分收口**——D65a（core 线程所有权契约）已还，D65b（超时/取消/进度/错误分类/队列）移交新项目 N4；此前已还原被误删的 31 条正文（D15–D40、D42–D45、D54、D59 旧编号）并按现状重排；新登记 D65–D68。已还：D01–D03/D05/D07/D08/D12/D13/D18/D19/D20/D23/D28/D32/D37/D39/D45/D46/D47/D48/D49/D51/D54/D56/**D59（登记页误删事故）**/**D60（Sidecar 生命周期）**/**D62（LTS）**/**D65a（单线程引擎所有权契约）**/**D69（门禁版本契约）**/**D22（pipeline 去重）**；部分偿还：D04/D21/D25（B6 工具+策略草案）/D40（B4 规则）/D52/D53/D57（B4 core 规则）/D67（B4 检测+字段）/D68（B5a 导出）；暂不偿还：D58（验证链路）、D63（多音字音素门禁）；未还：D06/D09/D10/D11/D14/D16/D17/D22/D24/D25/D26/D27/D29–D31/D33/D34/D35/D36/D38/D41/D42/D43/D44/D50/D55/**D61（混说音质）**/**D64（sidecar 与 100% Rust）**/D66（D15 因并发=1 取消；D69 已随 `47ad2ce` 收口）
 - 日期：2026-11-19（2026-11-28 修复登记页并重排编号）
 - 相关：ADR-0001（运行时路线）、ADR-0006（评测边界）、ADR-0007（韵律与 GOP）、ADR-0011（TTS 前端）
 
@@ -86,7 +86,7 @@
 | D20 | 无 CI：`cargo test`/`clippy`/`fmt` 都没有门禁 | **已还（2026-11-25）**：`tools/check.ps1` + `.github/workflows/ci.yml`；GitHub Actions 在 `windows-latest` 上绿两次（`530e668` 2026-11-24、`3cf8736` 2026-11-25，run 45643953511），148 单测 + clippy `-D warnings` + fmt 全过。残留：CI 里没有音频 fixture（另记 D21） | ~~S2~~ ✅已还 | – | – |
 | D45 | **没有门禁导致 HEAD 编译失败无人发现**：`{peak_dbfs:.1f}` 在 `4f57a36` 引入后陪着 3 个提交 | `cargo build --release` 报 `unknown format trait f` | ~~S1~~ ✅已还 | – | – |
 | D21 | 回归用例 | **部分偿还（2026-11-28 补）**：新增 `crates/voice-core/tests/tts_frontend_golden.rs` —— 用**随仓库提交的 66 条 mini CMUdict** + `cases/tts-word-loss.phonemes.jsonl` golden，在 CI（无任何模型/ASR）就能抓住“某词丢了音素”（实测人为删掉 `client's` 的音素会立刻红）。原始说明：`cases/*.json` 只存断言（音频留本机，`VOICE_CASES_DIR` 指过去），`voice-cli cases` 一条命令跑全部；已覆盖 16k/48k/TTS/自由说/漏词 5 个场景。仍缺：没有**合成** fixture（正弦/噪声），CI 里无法无音频跑 decode/flow | S2 | **已触发（新项目 DSP/API 需要决定性输入）** | 2h |
-| D22 | `assess` 的 MCP 版与 CLI `assess_cmd` **逻辑重复**，两处维护 | 两个文件各 ~80 行 | S3 | **已触发（2026-11-28：将出现第三个消费方——Web/多用户）** | 1–2d：抽出 `voice-core::pipeline`（解码→取参考→assess→留证），MCP/CLI/Web 三处共用 |
+| D22 | `assess` 的 MCP 版与 CLI `assess_cmd` **逻辑重复**，两处维护 | 两个文件各 ~80 行 | ~~S3~~ ✅已还（2026-11-29） | – | **B3**：`voice-core::pipeline`（`AssessSpec`/`resolve`/`assess`）——统一“显式文本优先 / bank_id / native 基线 / TTS 兜底”；解码与留证仍归调用方。4 条无模型单测；9/9 录音回归；CLI 实测 native 基线 |
 | D23 | `spike` crate 在 workspace 默认成员里，`cargo build --release` 会编译 8 个二进制 | 曾提交；已用 `default-members` 修复 | ~~S3~~ ✅已还 | – | – |
 | D24 | `OkResult.detail: Option<Value>` 丢类型，输出无 schema 约束（只能在文档里写契约） | – | S3 | **已触发（HTTP API 需要响应 schema）** | 1d |
 | D59 | **债务登记页被误删**：`caf6580` 删掉 131 行（D15–D40、D42–D45、D54 与工程/运维/分发/偿付顺序等章节），导致 31 条正文消失、D55–D59 编号随后被复用（一号两义），而 `STATE.md`/`GOALS.md` 仍引用 D25/D26/D27 | 用 `git show caf6580^:docs/adr/0008-technical-debt.md` 导出后统计行首 D 编号：56 条 vs HEAD 24 条；`git log --stat` 显示该提交 -131 行 | **已还（2026-11-28）**：按 `caf6580^` 还原丢失正文，旧 D55–D59 重排为 D60–D64，补编号映射（§11），并用 `tools/check_debt_register.py` 断言 D01–D68 每条恰好出现一次（后续新增：D59 事故本身） | – | – |
@@ -96,7 +96,7 @@
 
 | ID | 欠债 | 级别 | 触发偿付条件 | 预估 |
 |---|---|---|---|---|
-| D25 | `manifest.jsonl` 无轮转；`sessions/` 无保留策略（ADR-0004 提过"仅保留最近 N 天派生文件"，未实现） | S3 | **已触发（2026-11-28：新项目要软删/物理删/配额，必须先有策略）** | 3h（策略）+ 1d（实现与测试） |
+| D25 | `manifest.jsonl` 无轮转；`sessions/` 无保留策略（ADR-0004 提过"仅保留最近 N 天派生文件"，未实现） | ~~S3~~ 🟨 部分偿还（B6） | **已触发（新项目要软删/物理删/配额）** | **B6**：`store::scan_audio_older_than` + `remove_candidates` + `voice-cli clean`（`--older-than` 必填、默认 dry-run、只删 `takes/` 音频、永久跳过 `*.ref*.wav`）；策略草案 `docs/retention.md`。**残留**：默认天数待确认（C1）、`manifest.jsonl` 仍不轮转 |
 | D40 | 教材导语不在 LRC 里 → 每课固定 10–12 条 `extra` 噪声（`accuracy` 被拉低，需人工/规则剔除） | ~~S2~~ 🟨 部分偿还（B4） | **已触发（新项目素材区展示/评分）** | **B4**：`bank::is_instruction` + `BankEntry::instruction()`（全量实测命中 106 条）；B5 导入时落标记、N8 评分时排除 |
 | D26 | `watch_state.json` 只增不减，源文件删除后条目仍在 | S3 | 同上 | 1h |
 | D27 | `learner.json` 的 schema 只存在于 SKILL.md 的散文里，**无代码校验、无版本迁移** | S2 | **已触发（多用户档案写入）** | 2h：`voice-core::profile` + `version` 字段 + 迁移 |
@@ -213,7 +213,7 @@
 | **D65** | **服务化原语缺失**（2026-11-28 按**并发=1** 拆分收口）：① **D65a**：`Engines` 的有状态/不可并发契约没有落到类型与文档——只在 MCP 整段 `Mutex` 里用过，未验证“长驻 worker 线程独占”可行；② **D65b**：任务超时/取消/进度/错误分类/队列属于**上层 job 语义**，不是 core 能力 | ①`voice-mcp/src/main.rs::with_engines` 全程 `Mutex`；`assess` 直接复用有状态的 `Engines.vad`；②`assess` 同步返回，无进度/取消 | ~~S2~~ ✅已还（D65a）｜转出（D65b→新项目 N4） | **D65a**：新增 `voice-core::service::EngineOwner`（`&mut` 独占 + `Send` 断言 + `Engines` 文档约束）；2 单测 + doctest。**D65b**：并发=1 的队列/N4，不做 core 改动 |
 | **D66** | **素材索引全量解析 + 单库不分租户**：`read_index` 每次调用解析整份 `index.jsonl`（2.9 MB / 5 028 行，`bank stats` 冷启动 57 ms），且 `bank` 目录模型默认单用户 | `crates/voice-core/src/bank/mod.rs::read_index`；实测见 `docs/shadowing-app-plan.md` §3.2 | S3 | 1d（内存索引 + `mtime` 重载 + 租户/共享目录约定）。**注**：新 Web 项目通过“一次性导入 SQLite”绕过，不改 `read_index`；本行仍对 CLI/直读 JSONL 的场景有效 |
 | **D67** | **采样率/带宽未落数据，素材只有 16 kHz**：NCE 切片实测 16 k/mono/s16le，`quality.band_limited` 记的是“源解码是否窄带”而不是“切片带宽”；没有 `original_sr` / `effective_bandwidth_hz` 字段 → 48 kHz 录音与素材无法做带宽可比的双轨图 | 切片头实测 16000 Hz；`BankEntry` 无采样率字段；48 k 录音的 `band_limited` 依赖 `source_sr` 传入 | ~~S2~~ 🟨 部分偿还（B4） | **B4**：`audio::bandwidth`（FFT + p10 底 + 绝对 −70 dB 下限）+ `AudioInfo.{effective_bw_hz,likely_source_sr,likely_upsampled}` + `decode_native` + `voice-cli bandwidth`；实测见 `docs/audit/bandwidth-2026-11-29.md`。**B5**：ingest 把结果写进素材元信息 |
-| **D68** | **素材侧数据缺口，撑不起“三行文本 + 词块”**：21 条无中文（14 IELTS 听力 + 7 Peppa）、`ref_slow` 0/5 028、10 条无音频（`dur=0`、`src=""`）、0 条 IPA 落库、0 条逐词/音素时间戳（`BankEntry` 只有整句 `t0/t1`） | 本次实读 `D:/voice_data/bank/index.jsonl`（见 `docs/shadowing-app-plan.md` §3.2） | S2 | 2–3d（IPA 现算+缓存、词级对齐评估、zh 显式留空或补译流程、无音源条目分组） |
+| **D68** | **素材侧数据缺口，撑不起“三行文本 + 词块”**：21 条无中文（14 IELTS 听力 + 7 Peppa）、`ref_slow` 0/5 028、10 条无音频（`dur=0`、`src=""`）、0 条 IPA 落库、0 条逐词/音素时间戳（`BankEntry` 只有整句 `t0/t1`） | 本次实读 `D:/voice_data/bank/index.jsonl`（见 `docs/shadowing-app-plan.md` §3.2） | S2 → 🟨 部分偿还（B5a） | 2–3d（IPA 现算+缓存、词级对齐评估、zh 显式留空或补译流程、无音源条目分组） |
 
 ---
 
@@ -330,3 +330,9 @@
 2. **D57（部分）**：`bank::material_tier` + `Tier::{label,allowed_use,not_for}`；全量索引 L-A 5004 / L-B 14 / L-C 10。
 3. **D40（部分）**：`bank::is_instruction`（`lesson/unit` + 数字）；全量命中 106 条；B5 导入落标记。
 4. **遗留**：ingest 写入（B5）、UI/API 强制（N2/N5）、44.1 k 与 32 kbps mp3 真实样本缺失（仅逻辑覆盖）。
+### 2026-11-29（二）B3 / B5a / B6
+
+1. **D22 已还**：`voice-core::pipeline`；MCP/CLI 共用；9/9 回归；4 条单测。
+2. **D68 部分（B5a）**：`bank::export_rows` + `export_summary` + `voice-cli bank export`；5 028 行、7.18 h、L-A 5004 / L-B 14 / L-C 10、缺 zh 21、无音频 10、导语 106；**不生成 IPA**。
+3. **D25 部分（B6）**：清理工具 + `docs/retention.md` 草案；默认 dry-run、`--older-than` 必填、只删 `sessions/*/*/takes/` 音频、跳过 `*.ref*.wav`；本机 7 天 dry-run = 175 文件 / 79.8 MB。
+4. **未做**：B5b（SQLite 导入器）属新项目；B5c fixtures；D25 的默认天数（C1）；`manifest.jsonl` 轮转。

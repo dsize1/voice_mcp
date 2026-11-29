@@ -1,12 +1,14 @@
 //! 音频子系统：解码、重采样、WAV 写出、采集、播放、基础声学统计。
 
+pub mod bandwidth;
 pub mod capture;
 pub mod decode;
 pub mod play;
 pub mod resample;
 pub mod wav;
 
-pub use decode::{AudioInfo, DecodedAudio, decode_to_mono};
+pub use bandwidth::{Bandwidth, Confidence, bandwidth};
+pub use decode::{AudioInfo, DecodedAudio, decode_native, decode_to_mono};
 
 use anyhow::Result;
 

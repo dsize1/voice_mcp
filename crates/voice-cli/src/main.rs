@@ -180,6 +180,11 @@ enum Cmd {
         #[arg(long)]
         reference: Option<String>,
     },
+    /// 估计音频的有效带宽与最可能采样率（按源采样率解码，不重采样）
+    Bandwidth {
+        /// 音频路径（wav/mp3/m4a/flac/ogg）
+        path: String,
+    },
     /// 监视录音目录，新录音自动导入 + 转写（Win11 录音机 / 手机传回均可）
     Watch {
         /// 覆盖监视目录（默认取配置里的 Win11 录音机目录）
@@ -726,6 +731,7 @@ fn main() -> Result<()> {
             &scene,
         ),
         Cmd::Pinyin { text, reference } => pinyin_cmd(&text, reference.as_deref()),
+        Cmd::Bandwidth { path } => bandwidth_cmd(&path),
         Cmd::Watch { dir, lang } => watch(&cfg, dir.as_deref(), &lang),
         Cmd::TtsProbe { text } => tts_probe(&cfg, &text),
         Cmd::TtsAudit {
@@ -1491,6 +1497,24 @@ fn rec(
 /// 两种用法：
 /// - `pinyin "我觉得很好"` → 逐字读音（多音字列出全部候选）
 /// - `pinyin "<ASR 转写>" --reference "<原句>"` → 声母/韵母/声调哪一层不同 + 混淆统计
+fn bandwidth_cmd(path: &str) -> Result<()> {
+    let d = audio::decode_native(path)?;
+    let bw = audio::bandwidth(&d.samples, d.sample_rate);
+    println!("file:               {}", path);
+    println!("declared_sr:        {}", d.sample_rate);
+    println!("channels:           {}", d.info.source_channels);
+    println!("duration_s:         {:.2}", d.info.duration);
+    println!("peak_dbfs:          {:.1}", d.info.peak_dbfs);
+    println!("band_limited_16k:   {}", d.info.band_limited);
+    println!("effective_bw_hz:    {}", bw.effective_bw_hz);
+    println!("band_ratio_db:      {:.1}", bw.band_ratio_db);
+    println!("likely_source_sr:   {}", bw.likely_source_sr);
+    println!("likely_upsampled:   {}", bw.likely_upsampled);
+    println!("confidence:         {:?}", bw.confidence);
+    println!("frames:             {}", bw.frames);
+    Ok(())
+}
+
 fn pinyin_cmd(text: &str, reference: Option<&str>) -> Result<()> {
     use voice_core::assess::{diff, pinyin};
     let table = pinyin::table();

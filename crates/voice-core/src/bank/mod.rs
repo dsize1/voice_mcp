@@ -85,6 +85,98 @@ pub struct BankEntry {
     pub text_source: String,
 }
 
+/// 材料可信度分级（ADR-0008 D57）。
+///
+/// - **L-A**：真人原声 + 人工确认文本（字幕/教材/题库原文）→ 唯一可当答案键；
+/// - **L-B**：真人原声，但文本是 ASR 派生（未人工确认）→ 可练/可听，不作答案键；
+/// - **L-C**：TTS 或来源未知 → 只作示范音，禁止当听力/答案键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tier {
+    #[serde(rename = "L-A")]
+    La,
+    #[serde(rename = "L-B")]
+    Lb,
+    #[serde(rename = "L-C")]
+    Lc,
+}
+
+impl Tier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::La => "L-A",
+            Tier::Lb => "L-B",
+            Tier::Lc => "L-C",
+        }
+    }
+
+    /// 该等级**可以**用来做什么（给 API/UI 直接展示，不要在调用方另写一份）。
+    pub fn allowed_use(self) -> &'static [&'static str] {
+        match self {
+            Tier::La => &["听力素材", "答案键", "难度校准", "GOP 基线", "跟读示范"],
+            Tier::Lb => &["跟读练习", "泛听", "韵律参考（需人工抽检）"],
+            Tier::Lc => &["发音示范", "跟读提示", "听写提示音"],
+        }
+    }
+
+    /// **禁止**用途（L-C 的关键约束）。
+    pub fn not_for(self) -> &'static [&'static str] {
+        match self {
+            Tier::La => &[],
+            Tier::Lb => &["答案键", "难度校准", "词尾辨析（-ed/-s/-z）"],
+            Tier::Lc => &[
+                "听力素材",
+                "答案键",
+                "难度校准",
+                "词尾辨析（-ed/-s/-z）",
+                "估分",
+            ],
+        }
+    }
+}
+
+/// 由“音频来源 × 文本来源”推 tier。**保守**：未知一律降级。
+pub fn material_tier(ref_audio: &str, text_source: &str) -> Tier {
+    let audio = ref_audio.trim().to_ascii_lowercase();
+    let text = text_source.trim().to_ascii_lowercase();
+    if audio != "native" {
+        return Tier::Lc;
+    }
+    match text.as_str() {
+        "lrc" | "srt" | "book" | "manual" | "human" => Tier::La,
+        // asr 派生默认 L-B；空/未知也按 L-B（有真人音，但文本未确认）
+        _ => Tier::Lb,
+    }
+}
+
+/// 教材导语（D40）：`Lesson 1 Excuse me!` / `Unit 3` 这类行。
+///
+/// 规则故意保守：关键字 + **数字** 才算；`Lesson learned` / `Part 1` 不算。
+/// 导语可显示，但不参与评分、不画词块、不当答案键。
+pub fn is_instruction(text: &str) -> bool {
+    let lower = text.trim_start().to_ascii_lowercase();
+    for key in ["lesson", "unit"] {
+        if let Some(rest) = lower.strip_prefix(key) {
+            let rest = rest.trim_start();
+            if rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+impl BankEntry {
+    /// 本条素材的可信度等级（由 `ref_audio` + `text_source` 派生，不写回索引）。
+    pub fn tier(&self) -> Tier {
+        material_tier(&self.ref_audio, &self.text_source)
+    }
+
+    /// 是否教材导语（D40）。
+    pub fn instruction(&self) -> bool {
+        is_instruction(&self.text)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rejection {
     pub seq: u32,
@@ -2259,5 +2351,56 @@ mod tests {
         let f = linear_fit(&bad).unwrap();
         assert!(!f.consistent);
         assert!((f.scale - 1.28).abs() < 0.01);
+    }
+}
+
+#[cfg(test)]
+mod tier_tests {
+    use super::*;
+
+    #[test]
+    fn tier_matrix_is_conservative() {
+        // 真人 + 人工确认文本 → L-A
+        for t in ["lrc", "srt", "book", "manual", "human"] {
+            assert_eq!(material_tier("native", t), Tier::La, "text={t}");
+        }
+        // 真人 + ASR 派生/未知 → L-B（可练，不作答案键）
+        for t in ["asr", "", "unknown"] {
+            assert_eq!(material_tier("native", t), Tier::Lb, "text={t}");
+        }
+        // TTS / 未知来源 → L-C，不论文本来源
+        for a in ["tts", "", "unknown", "synthetic"] {
+            for t in ["book", "manual", "asr", ""] {
+                assert_eq!(material_tier(a, t), Tier::Lc, "audio={a} text={t}");
+            }
+        }
+        // 大小写/空白容错
+        assert_eq!(material_tier(" NAtive ", " LRC "), Tier::La);
+    }
+
+    #[test]
+    fn lc_never_allows_answer_key() {
+        for t in [Tier::La, Tier::Lb, Tier::Lc] {
+            let forbidden = t.not_for();
+            if t == Tier::Lc {
+                assert!(forbidden.contains(&"答案键"));
+                assert!(!t.allowed_use().contains(&"答案键"));
+            }
+        }
+    }
+
+    #[test]
+    fn instruction_detection() {
+        for yes in ["Lesson 1 Excuse me!", "Lesson 21", "  unit 3 ", "LESSON 5"] {
+            assert!(is_instruction(yes), "should be instruction: {yes}");
+        }
+        for no in [
+            "Lesson learned today.",
+            "Part 1 is easy.",
+            "A lesson in humility.",
+            "Where is your hometown?",
+        ] {
+            assert!(!is_instruction(no), "should NOT be instruction: {no}");
+        }
     }
 }

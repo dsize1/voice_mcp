@@ -39,6 +39,24 @@ pub struct AudioInfo {
     /// 源采样率带宽受限标记：16 kHz 源意味着 8 kHz 以上信息全失，
     /// 摩擦音（/θ/ /s/ /f/）与部分音素对比精度下降 → 评测需降级。
     pub band_limited: bool,
+    /// 有效带宽（Hz）：由 `audio::bandwidth` 估计；**只在入库/诊断时填**，评测默认 `None`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_bw_hz: Option<u32>,
+    /// 最可能的原始采样率档位（估计）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likely_source_sr: Option<u32>,
+    /// 疑似上采样（声明采样率明显高于有效带宽且贴合较低档 Nyquist）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likely_upsampled: Option<bool>,
+}
+
+impl AudioInfo {
+    /// 把 `bandwidth()` 的估计写进体检结果（只新增字段，不改既有字段）。
+    pub fn apply_bandwidth(&mut self, bw: &crate::audio::Bandwidth) {
+        self.effective_bw_hz = Some(bw.effective_bw_hz);
+        self.likely_source_sr = Some(bw.likely_source_sr);
+        self.likely_upsampled = Some(bw.likely_upsampled);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -53,7 +71,16 @@ pub struct DecodedAudio {
 ///
 /// 目前只做「原生 16 kHz 直通 + 线性重采样」；P1 会换成 `rubato` 带抗混叠的多相重采样。
 pub fn decode_to_mono(path: impl AsRef<Path>, target_sr: u32) -> Result<DecodedAudio> {
-    let path = path.as_ref();
+    decode_impl(path.as_ref(), Some(target_sr))
+}
+
+/// 按**源采样率**解码（不重采样）。用于带宽/采样率诊断、素材入库保留原始。
+pub fn decode_native(path: impl AsRef<Path>) -> Result<DecodedAudio> {
+    decode_impl(path.as_ref(), None)
+}
+
+fn decode_impl(path: &Path, target_sr: Option<u32>) -> Result<DecodedAudio> {
+    let target_sr_for_info = target_sr.unwrap_or(0);
     let file = File::open(path).with_context(|| format!("打不开音频文件: {}", path.display()))?;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -132,14 +159,19 @@ pub fn decode_to_mono(path: impl AsRef<Path>, target_sr: u32) -> Result<DecodedA
     } else {
         source_channels.max(1)
     };
-    let sr = if source_sr > 0 { source_sr } else { target_sr };
+    let sr = if source_sr > 0 {
+        source_sr
+    } else if target_sr_for_info > 0 {
+        target_sr_for_info
+    } else {
+        bail!("文件没有采样率信息，无法按源采样率解码: {}", path.display());
+    };
 
     let info = analyze(&samples, sr, ch);
 
-    let (samples, sample_rate) = if sr == target_sr {
-        (samples, sr)
-    } else {
-        (resample_linear(&samples, sr, target_sr), target_sr)
+    let (samples, sample_rate) = match target_sr {
+        Some(t) if sr != t => (resample_linear(&samples, sr, t), t),
+        _ => (samples, sr),
     };
 
     Ok(DecodedAudio {
@@ -243,5 +275,30 @@ fn analyze(samples: &[f32], sr: u32, ch: u32) -> AudioInfo {
         silent_ratio: silent as f32 / samples.len() as f32,
         bitrate_kbps: None,
         band_limited: sr <= 16_000,
+        effective_bw_hz: None,
+        likely_source_sr: None,
+        likely_upsampled: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bandwidth_fields_stay_out_of_json_until_filled() {
+        let samples = vec![0.1f32; 1_600];
+        let info = analyze_pub(&samples, 16_000, 1);
+        let v = serde_json::to_value(&info).expect("AudioInfo 可序列化");
+        assert!(v.get("effective_bw_hz").is_none(), "默认不应新增字段");
+        assert!(v.get("likely_source_sr").is_none());
+        assert!(v.get("likely_upsampled").is_none());
+
+        let mut info = info;
+        let bw = crate::audio::bandwidth(&samples, 16_000);
+        info.apply_bandwidth(&bw);
+        let v = serde_json::to_value(&info).expect("AudioInfo 可序列化");
+        assert!(v.get("effective_bw_hz").is_some());
+        assert!(v.get("likely_source_sr").is_some());
     }
 }

@@ -1,6 +1,6 @@
 # 影子跟读 App —— 前置技术债务与模块调整（门禁 B0–B1 + 按阶段）
 
-> 状态：**B0 + B1 + B3 + B4 已完成**；B5a 已完成（导出/报告），B5b（导入 SQLite）属新项目；B6 工具+策略草案（默认天数待确认 C1）。
+> 状态：**B0/B1/B3/B4 已完成；B5a 导出/报告 ✅；B6 工具+策略 ✅（默认 90 天，2026-11-29 确认）**；B5b 属新项目，B5c fixtures 待做。
 > 结论：**并发=1 下，D65 不再是“服务化原语”大礼包**——core 只需“单线程独占引擎”的契约（已还）；
 > 队列/超时/取消/进度/错误分类全部归新项目 N4；配置注入、GOP 句柄化、VAD 池**不再需要**（单进程单线程）。
 >
@@ -47,7 +47,7 @@
 | **D40** 教材导语噪声 | “Lesson X”进正文，影响 MCP diff | N2/N8 | **B4（已做）**：`is_instruction` 规则；B5 导入落标记 | 按阶段 | ☑ |
 | **D66** 索引全量解析 | 每请求解析 2.9 MB | N2 | **B5b（新项目）**：导入 SQLite；本仓库不改 `read_index` | 按阶段 | ☐ |
 | **D68** 素材数据缺口 | 21 条无 zh；0 IPA；10 条无音频 | N2/N5 | **B5a（已做）**：导出报告 + `has_audio/zh/tier/instruction`；IPA/词级时间戳仍缺（按需） | 按阶段 | 🟨 |
-| **D25** 无保留策略 | `sessions/` 无轮转 | N7 | **B6（工具已做）**：`scan_audio_older_than` + `voice-cli clean` + `docs/retention.md`（默认天数待确认 C1） | 按阶段 | 🟨 |
+| **D25** 无保留策略 | `sessions/` 无轮转 | N7 | **B6 已做**：清理工具 + `docs/retention.md`（90 天/只删音频/跳过 ref）；manifest 轮转仍未做 | 按阶段 | ☑（策略/工具） |
 | **D24** 输出无 schema | `detail: Option<Value>` | N1 客户端 | **转出**：API 层用 serde 模型；MCP 契约不动 | 转出 | ➡️ |
 | **D27** profile 无 schema | `learner.json` 仅散文 | 不挡 MVP | **延后**（N8 接入档案时） | 延后 | 🅿️ |
 | **D59** 登记页误删 | 31 条正文丢失 | – | **已完成**（2026-11-28） | 门禁 | ☑ |
@@ -179,10 +179,10 @@ impl EngineOwner {
 | **B3** | `pipeline` 抽离 + MCP/CLI 迁移 | 2d | N4/N8 | ☑（见 §4） |
 | **B4** | `audio::bandwidth` + `material_tier` + `instruction` | 2d | N2/N3 | ☑（见 §4） |
 | **B5** | **a** `export_rows` + 报告（已做）；**b** SQLite 导入器（新项目）；**c** fixtures/golden | 2d | N2/N3 | 🟨（a ☑；b/c ☐） |
-| **B6** | 保留策略草案 + `voice-cli clean`（dry-run 默认） | 1d | N7 | 🟨（工具/草案 ☑；默认天数待 C1） |
+| **B6** | 保留策略 + `voice-cli clean`（dry-run 默认） | 1d | N7 | ☑（90 天已确认；manifest 轮转另记） |
 | ~~B2~~ | ~~Config 注入/GOP 句柄化/VAD 池~~ | 0 | **取消**（并发=1 不需要；移 N4 适配器） | ⏹ |
 
-> 按阶段批次剩余 **≈1.5d**（B5c fixtures 1d + B6 确认后收尾 0.5d）；B5b 随新项目。
+> 按阶段批次剩余 **≈1d**（仅 B5c fixtures）；B5b 随新项目。
 
 ---
 
@@ -225,7 +225,7 @@ impl EngineOwner {
 - **B5b（☐，新项目）**：SQLite schema + 导入器（幂等、抽样校验）；本仓库不做。
 - **B5c（☐）**：极小 wav fixtures + golden（DSP/带宽/导入）进 CI。
 
-### B6 保留策略 + 清理（1d，**工具/草案已完成；默认值待 C1**）
+### B6 保留策略 + 清理（1d，**已完成**）
 
 - 代码：`store::{scan_audio_older_than, remove_candidates}` + `voice-cli clean --sessions --older-than N [--yes]`；
   策略草案 [`docs/retention.md`](retention.md)。
@@ -233,7 +233,7 @@ impl EngineOwner {
   metrics/asr/md/manifest 不动；文件不存在幂等。
 - 测试：临时目录 + 回拨 mtime → 只命中旧录音、dry-run 不删、`--yes` 只删音频、参考音保留、二次删除 0。
 - 实测 dry-run（本机 7 天）：175 个音频 / 79.8 MB（已排除 25 个 `*.ref*` 参考音）。
-- 待确认（C1）：默认天数（草案 90 天）、是否区分 `.raw*` 与 `.16k`、是否需要“只保留证据、全删音频”开关。
+- 已定（C1–C3，2026-11-29）：默认 **90 天**；`.raw*` 与 `.16k` **都删**；不提供“只删证据/全删音频”开关；`--older-than` 仍必填、默认 dry-run。
 
 ---
 
@@ -283,7 +283,7 @@ VOICE_CASES_DIR=/d/voice_data/cases_audio ./target/release/voice-cli.exe cases  
 | B3 pipeline | ☑ 完成（9/9 回归） | –（本地改动） | 2026-11-29 | `voice-core/src/pipeline.rs`；`voice-cli cases` 9/9 |
 | B4 带宽/分级/导语 | ☑ 完成（226 单测；真实文件审计） | –（本地改动） | 2026-11-29 | `audio/bandwidth.rs`；`cargo test -p voice-core`；`docs/audit/bandwidth-2026-11-29.md` |
 | B5 导入器 + fixtures | 🟨 a 导出/报告 ☑；b/c ☐ | –（本地改动） | 2026-11-29 | `voice-cli bank export`（5028 行/7.18h） |
-| B6 保留策略 + 清理 | 🟨 工具/草案 ☑；默认天数待 C1 | –（本地改动） | 2026-11-29 | `voice-cli clean` dry-run；`docs/retention.md` |
+| B6 保留策略 + 清理 | ☑ 完成（90 天/只删音频/跳过 ref） | –（本地改动） | 2026-11-29 | `voice-cli clean` dry-run；`docs/retention.md`（已确认） |
 
 **门禁状态**：B0 ☑ + B1 ☑ ⇒ **门禁完成，N1 可以开始**。
 

@@ -162,11 +162,11 @@ voice-cli tts-regress cases/tts-word-loss.jsonl --speed 0.55 --out report.jsonl
 | 结论 | **通过**（用户确认）。A/B 对照下 `client's` 的 /ts/ 尾音清楚、`Where's` 起句与后续衔接自然，无二次起音/截断；语速与音质较旧路径无退化 |
 | 附带确认 | 混说 `这个 API 返回 404 error。` → MCP 返回 `ok:false`（拒答生效），不再产出降级音频 |
 
-遗留（不阻塞本次收口）：D54 残留（`Where's` 句 128.6 wpm，略低于 130 带下沿）、D55（Sidecar 超时/自愈，接 misaki 前补）、
-D56（混说音质，需 misaki-zh）、LTS 兜底（`Zorbly's` 这类未见词根）。
+遗留（不阻塞本次收口）：D54 残留（`Where's` 句 128.6 wpm，略低于 130 带下沿）、D60（Sidecar 超时/自愈，接 misaki 前补）、
+D61（混说音质，需 misaki-zh）、LTS 兜底（`Zorbly's` 这类未见词根）。
 
 
-## 八、D54 / D55 收口（2026-11-27 深夜，同一轮）
+## 八、D54 / D60 收口（2026-11-27 深夜，同一轮）
 
 ### 8.1 D54 语速标定：已还
 
@@ -185,7 +185,7 @@ D56（混说音质，需 misaki-zh）、LTS 兜底（`Zorbly's` 这类未见词�
 
 全部落在雅思 130–160 带内；单次合成 430–930 ms（重试没有明显增加延迟）。
 
-### 8.2 D55 Sidecar 生命周期：已还
+### 8.2 D60 Sidecar 生命周期：已还
 
 - `check_program()`：启动即验程序可达（绝对路径 / PATH+PATHEXT），错配立刻失败。
 - 单次调用**超时**（默认 5 s，`VOICE_G2P_TIMEOUT_MS` 可调），超时 `kill` 子进程并报错。

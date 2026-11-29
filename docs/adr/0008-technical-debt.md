@@ -8,7 +8,7 @@
 
 > **编号变更（2026-11-28，必读）**：`caf6580` 误删了本文件 131 行，随后 `abb2c60` 又用**同号** D55/D56 登记了新的债（中文无音素打分 / 录音回归），造成 D55–D59 一号两义。
 > 本次修复把**旧 D55–D59**（TTS/LTS/多音字）重排为 **D60–D64**，新含义保持不变；D59 用于记录“登记页被误删”这一事故本身。
-> `docs/adr/0011-tts-open-vocab-frontend.md` 与 `docs/audit/tts-2026-11-27-frontend.md` 里的 D55–D59 仍是**旧编号**，对照表见 §11。
+> `docs/adr/0011-tts-open-vocab-frontend.md` 与 `docs/audit/tts-2026-11-27-frontend.md` 里的旧编号已于 2026-11-29 修正（C4），对照表见 §11。
 
 ## 背景
 
@@ -62,7 +62,7 @@
 | D47 | 短语音（<2 s）SNR 估计误杀单词 drill | **已还（2026-11-25）**：`snr_verdict(snr, speech_duration, peak)` 纯函数 + 4 个单测。VAD 语音跨度 <3 s 且 peak ≥−25 dBFS → `SnrVerdict::LowButShort`：**不置 degraded、照跑 GOP**，只在 `limitations` 写明“SNR 会被低估”。历史失败样本（1.8 s word drill、SNR 12.6）已被覆盖 | ~~S2~~ ✅已还 | – | – |
 | D48 | **readiness/free-speech gate 只读 JSON 标志，未自动从 history 计算** | `stage`/`missing` 手写会与真实历史漂移，`bank plan` 的提示话术跟着失真 **已还（2026-11-28）**：`voice-core::readiness` —— 从 `history` 算「连续 N 条 acc / 语速带 / 停顿密度」三态判据（`met`/`not_met`/**`unknown`**，缺数据不当通过），`word` 单词 drill 与 `free` 无稿不参与连续统计；CLI `voice-cli learner readiness [--write] [--confirm-free-speech]`：写回只动 `readiness`（保留人工写的 evidence，写前留 `.prev`），开自由说需 L4 达标 + 显式确认。核心音素回归仍标 `unknown` 交 Skill 判读（避免把 ASR 误听当发音错）。9 个单测；真机 `learner.json` 已复算（L2+，missing 由 4 条手写改为 2 条明确未达标 + 3 条 unknown） | ~~S2~~ ✅已还 | – | – |
 | D49 | 声学闸门通过 ≠ 文本可用 | **已还（2026-11-25）**：`assess.text_agreement`（词级 LCS 一致率 `2·\|LCS\|/(\|a\|+\|b\|)`）。给了 `reference` 且非中文时用另一个引擎复核，`<0.7` → `degraded=true` + limitation（只出 flow/prosody）；第二引擎不可用只记 limitation。3 个单测 + 9 条录音回归零误杀（clean case agreement=1.0） | ~~S2~~ ✅已还 | – | – |
-| D50 | 韵律的 12 条人工标注验收未做（升降/平/重音一致率 ≥80%）；短句窗口与 `unreliable` 已加，但无真值标定 | ADR-0007 验收项；目前只有 10 单测 + 少量真机 | S2 | 下一次语调专项训练 | 0.5d + 标注 2h |
+| D50 | 韵律的 12 条人工标注验收未做（升降/平/重音一致率 ≥80%）；短句窗口与 `unreliable` 已加，但无真值标定 | ADR-0007 验收项；目前只有 10 单测 + 少量真机 | S2 | **已触发（2026-11-29：MVP 含韵律展示，Q5=B）** | 0.5d + 标注 2h；未完成前 UI 只显示数值 + “未验收”，不显示“升降/重音”结论 |
 | D51 | TTS 参考音未验证就当基准 | **已还（2026-11-24/25）**：OOV 预检 + 项目 overlay + `tts-verify`（双 ASR/音素/WPM/3 次）+ `gop_baseline_valid`；**`bank refs` 把同一套验证接进批量材料生成**（失败自动换目标语速 → 换音色，只有 verified 落盘）；10/10 IELTS prompt verified 3/3（含音素）。另修：WPM 改按语音跨度、语速校正保留最优候选、`onset_gap_ms` 起始伪影检测。见 `docs/audit/tts-2026-11-24.md` §12 | ~~S1~~ ✅已还 | – | – |
 | D52 | **TTS 产出被当成“标准/基线”**：① `assess(baseline_tts=true)` 的 GOP 基线一律是合成音，且只做**内容**回读自检（词对就算过），音素读坏的基线会被当标准；② 韵律 DTW 的参考音大量是 `synthesize` 产出的 `.ref_norm/.ref_slow`，等于拿合成音的语调当人标准；③ `bank` 里的 `ref_audio=tts` 只在 plan 文本里提一句，代码不区分；④ 素材库 4 997 条 NCE 明明带**真人原声切片**，却没人用它当基线 | 2026-11-25 复盘 TTS 审计：TTS 自己会读错（country/thank/tokyo 回读不一致）、与 G2P 共用同一套音素变体（同形异音无法自救，D46）、合成语调不是人标准 | S1 | 任何“比标准示范低 X 分”的结论（已发生） | **部分偿还（2026-11-28 补）**：①`Assessment.delta_comparable` 字段——只有「基线存在 + 来源 `native` + 自检通过」才 `true`，落盘进 `metrics.json`、也进 MCP/CLI 输出；②`tools/audit_baseline.py`（只读）清点历史：280 条 metrics 里 `native` 5 / `tts` 6 / `absent` 35 / 无基线 234 → **Δ 可跨期比较的只有 5 条**，报告见 `docs/audit/d52-baseline-audit.md`；③用 `assess --bank-id`（NCE 真人切片）实跑验证：`source=native / valid=true / delta_comparable=true`。**残留**：IELTS prompt 10 条仍无真人参考音（`ref_audio=tts`）→ 其 Δ 一律不可比，需补录真人示范；历史 TTS 基线记录按需重跑（不改旧文件）。原记录（2026-11-25）：`assess(bank_id=…)` 真人原声优先（`gop_baseline_source=native`），韵律 `reference.source` 标注 native/tts/unknown，基线**加音素自检**（最差词级 GOP < −1.5 → invalid），CLI `--bank-id` + MCP `bank_id` + SKILL 口径。**新偏差**：NCE 原生切片 16 kHz vs 用户录音 48 kHz 的带宽不一致，摩擦音 GOP 会偏（要严格比需两侧同带宽） |
 | D53 | **SenseVoice 的 `lang` 参数不生效**：`language` 是加载期配置，per-call `lang` 不传给识别器 → 英文素材偶尔被解成中文/日文（佩奇 S01E01 实测「マディ puddles。」「はいマ。」「おここ。」） | 2026-11-26 `bank ingest-audio` 实测 | S2 | 所有英文/中文评测与素材入库 | **已还（2026-11-28）**：`AsrEngine::load_locked()` + `Asr::sense_for()` —— en / zh 各懒加载一份**语言锁定**的 SenseVoice 实例（首次用到才建，每份额外 ~230 MB），其余语言仍走 auto 实例；`VOICE_SENSE_LANG_LOCK=0` 可关闭。实测同一段佩奇 90 s：CJK 字符 **30 → 0**，关掉锁定又回到 30；中文 `lang=zh` 结果不变。`wrong_lang()` 守卫保留作双保险 |
@@ -96,7 +96,7 @@
 
 | ID | 欠债 | 级别 | 触发偿付条件 | 预估 |
 |---|---|---|---|---|
-| D25 | `manifest.jsonl` 无轮转；`sessions/` 无保留策略（ADR-0004 提过"仅保留最近 N 天派生文件"，未实现） | ~~S3~~ 🟨 部分偿还（B6） | **已触发（新项目要软删/物理删/配额）** | **B6**：`store::scan_audio_older_than` + `remove_candidates` + `voice-cli clean`（`--older-than` 必填、默认 dry-run、只删 `takes/` 音频、永久跳过 `*.ref*.wav`）；策略草案 `docs/retention.md`。**残留**：默认天数待确认（C1）、`manifest.jsonl` 仍不轮转 |
+| D25 | `manifest.jsonl` 无轮转；`sessions/` 无保留策略（ADR-0004 提过"仅保留最近 N 天派生文件"，未实现） | ~~S3~~ 🟨 部分偿还（B6） | **已触发（新项目要软删/物理删/配额）** | **B6**：`store::scan_audio_older_than` + `remove_candidates` + `voice-cli clean`（`--older-than` 必填、默认 dry-run、只删 `takes/` 音频、永久跳过 `*.ref*.wav`）；策略草案 `docs/retention.md`。**残留**：`manifest.jsonl` 仍不轮转（策略已定 90 天/只删音频/跳过 ref，2026-11-29 C1） |
 | D40 | 教材导语不在 LRC 里 → 每课固定 10–12 条 `extra` 噪声（`accuracy` 被拉低，需人工/规则剔除） | ~~S2~~ 🟨 部分偿还（B4） | **已触发（新项目素材区展示/评分）** | **B4**：`bank::is_instruction` + `BankEntry::instruction()`（全量实测命中 106 条）；B5 导入时落标记、N8 评分时排除 |
 | D26 | `watch_state.json` 只增不减，源文件删除后条目仍在 | S3 | 同上 | 1h |
 | D27 | `learner.json` 的 schema 只存在于 SKILL.md 的散文里，**无代码校验、无版本迁移** | S2 | **已触发（多用户档案写入）** | 2h：`voice-core::profile` + `version` 字段 + 迁移 |

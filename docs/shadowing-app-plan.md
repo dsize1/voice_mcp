@@ -15,15 +15,15 @@
 |---|---|---|
 | 1 | **另起独立项目**，不放进 `voice_mcp_service` | 新仓库（暂名 `shadow-app`），前后端 + worker 同仓；本仓库只作为**库依赖**与素材/回归来源 |
 | 2 | **多用户** | 从第一天就有 `user` 与所有权隔离；MVP = **单节点多用户**（多用户 ≠ 多节点） |
-| 3 | MVP 用 **SQLite**；Redis/Docker 先跑通 | 正确性只依赖 SQLite + 本地磁盘；`docker-compose` 在 N1 立骨架、N7 跑通；**Redis 默认只做缓存/进度广播，不做队列**（若要求 Redis 队列，+3–5 人日，见 Q1） |
+| 3 | MVP 用 **SQLite + Redis** | **Q1=B：Redis 做队列硬依赖**（Streams + consumer group；SQLite 存任务状态/结果）；Redis 需 AOF + 启动重建；`docker-compose` 中 Redis 必需；实施 +3–5 人日 |
 | 4 | **需要持久化** | 录音（48 kHz 原始 + 16 kHz 派生）、转写、指标、词级 diff、GOP/韵律**全部落盘落库**；波形/频谱矩阵**也落盘**（内容寻址缓存，可重算、可清） |
-| 5 | 复用 MCP 服务已有能力，**先清理前置债务** | 复用 `voice-core` **库**，不调 MCP 进程；债务与模块调整见 [`shadowing-prerequisites.md`](shadowing-prerequisites.md)（B0–B6），完成前不启动 N1 |
+| 5 | 复用 MCP 服务已有能力，**先清理前置债务** | 复用 `voice-core` **库**，不调 MCP 进程；门禁 B0/B1 与 B3/B4/B5a 已完成，见 [`shadowing-prerequisites.md`](shadowing-prerequisites.md) |
 | 6 | **素材支持添加** | 共享目录（从 `bank` 一次性导入 5 028 条，只读）+ 用户私有素材（上传/切句/审核）；管理员可发布到共享 |
 | 7 | 采样率能否从音频判断 | **能判断“声明采样率”和“有效带宽”，不能还原“原始采样率”**（详见 §4） |
 | 8 | 跟读录音用 **48 kHz** | 浏览器按 48 kHz 采集并**原样保存**；分析前由服务端重采样到 16 kHz（ASR/VAD/GOP 的唯一输入域） |
 | 9 | 前端栈随意，**仅 Web** | 建议 Vue 3 + TS（与参考截图的应用同栈）或 React；不引 SSR、不做移动端；构建产物由 Rust 服务静态托管 |
-| 10 | 分析**支持队列** | `analysis_task` 表 + 租约/代次 + worker 池 + 进度/取消/重试；客户端提交拿 `task_id`，轮询或 SSE（SSE 可后置） |
-| 11 | 双轨对齐 | 见 Q6：MVP 手动偏移 + onset 差；自动 DTW 放后 |
+| 10 | 分析**支持队列** | **Redis Streams（队列）+ SQLite（状态/结果）**；租约/代次 + 单 worker + 进度/取消/重试；客户端拿 `task_id` 轮询（SSE 后置） |
+| 11 | 双轨对齐 | **Q6：有效起点自动对齐**（每轨首个有效语音帧，VAD/能量门限）；不做 DTW；长录音会累积语速漂移 |
 
 **一句话结论**：把「测量内核（`voice-core`）」和「多用户 Web 产品」切开——前者补服务化原语后当库复用，后者新仓库从零建（HTTP/DB/队列/账号/存储/前端/DSP），素材与录音**持久化**，分析**异步化**。
 
@@ -105,14 +105,15 @@ shadow-app/                       # 新仓库（Rust workspace + web/）
 
 ### 3.3 资源预算（并发=1，**估算，待实测**）
 
-| 场景 | 常驻 RSS | 5 s take CPU | 触发 |
-|---|---|---|---|
-| 默认渲染（波形/频谱，不调 `assess`） | ~0.8 GB | ~10–50 ms | 所有分析 |
-| 评分（`assess` + 词级 diff） | **~1.9 GB** | 0.4–1.1 s | 带参考文本 → D49 自动加载 whisper（+1.1 GB） |
-| 深度（再开 GOP） | **~3.2 GB** | 0.6–1.4 s | 显式 `with_gop`（+1.3 GB） |
+| 场景 | 常驻 RSS | 5 s take CPU | 3 min take CPU | 触发 |
+|---|---|---|---|---|
+| 只渲染（波形/频谱，不调 `assess`） | ~0.8 GB | 10–50 ms | ~0.2–0.6 s | 素材预生成/无评分 |
+| **默认评分**（ASR+diff+flow+prosody；带参考 → D49 加载 whisper） | **~1.9 GB** | 0.4–1.1 s | **15–35 s**（估，whisper 未标定） | `kind=score` |
+| 深度（再开 GOP） | **~3.2 GB** | 0.6–1.4 s | 25–50 s | `with_gop` |
 
-单请求瞬时 10–60 MB；每次 ASR/GOP 用 `num_threads=4`；磁盘 30 s take ≈ 3.9 MB。
-明细与推导见前置文档 §2.11；**本轮未采样 RSS**，N4 开工前补 `bench_web` 实测。
+单请求瞬时：5 s 约 10–60 MB；**3 min 约 60–120 MB**（48 k f32 + 16 k + fbank/对齐）。
+每次 ASR/GOP 用 `num_threads=4`；磁盘：3 min take ≈ 17.3 MB（48 k s16）+ 5.8 MB（16 k）。
+明细与推导见前置文档 §2.11；**未采样 RSS**，N4 开工前补 `bench_web` 实测（要覆盖 180 s）。
 
 ---
 
@@ -187,7 +188,7 @@ shadow-app/                       # 新仓库（Rust workspace + web/）
         │  └─ ingest：切句 / 校验 / IPA / tier（新写）       │
         └──────────────────────────────────────────────────┘
                 │
-        模型目录（只读）· 数据目录（卷）· 可选 Redis（缓存/进度广播）
+        SQLite（状态/结果）· Redis Streams（队列，必需）· 模型目录（只读）· 数据目录（卷）
 ```
 
 ### 6.2 数据模型（MVP，SQLite；字段名即约束）
@@ -254,20 +255,22 @@ data/
 
 ### 6.4 队列语义（多用户必须明确）
 
-| 项 | MVP（SQLite） | 后续（PG/Redis） |
-|---|---|---|
-| 入队 | `INSERT analysis_task(state='pending', idempotency_key)`；`UNIQUE(user_id,key)` 保证重复提交不建第二个 | 同 |
-| 领取 | 单写事务内 `UPDATE ... WHERE id=(SELECT ... state='pending' AND run_after<=now ORDER BY priority DESC,id LIMIT 1) AND state='pending'`，`lease_epoch+1`，`lease_until=now+120s` | `FOR UPDATE SKIP LOCKED` |
-| 并发 | `PRAGMA journal_mode=WAL; busy_timeout=5000`；**单写者**（专用写连接/线程） | 多实例 |
-| 续租 | worker 心跳 `UPDATE ... SET lease_until=now+120 WHERE id=? AND lease_epoch=?` | 同 |
-| 崩溃恢复 | 扫描 `state='running' AND lease_until<now` → `pending`（attempts 达上限 → `failed`/`expired`） | 同 |
-| 结果提交 | `UPDATE ... SET state='succeeded', result_json=? WHERE id=? AND lease_epoch=? AND state='running'`；**0 行 = 过期结果，丢弃** | 同 |
-| 幂等 | 客户端 `Idempotency-Key`；已完成任务直接返回原结果 | 同 |
-| 取消 | 置 `cancel_requested=1`；worker 在阶段边界检查；**ASR/GOP 单次调用不可中断** → 标记 `cancelled`，结果丢弃 | 同 |
-| 进度 | `stage`（decode/asr/diff/gop/prosody/render）+ `progress`；每阶段更新一次（不要每帧写库） | Redis pub/sub / SSE |
-| 公平 | 每用户并发任务上限（如 2）；全局 worker 数 = 1–2（受模型 1.2 GB 与 CPU 限制） | 按用户配额调度 |
+| 项 | MVP（Redis Streams + SQLite） |
+|---|---|
+| 归属 | **SQLite = 状态/结果唯一真相**；Redis Streams = 队列索引（可重建） |
+| 入队 | 先 `INSERT analysis_task(state='pending', idempotency_key)`（`UNIQUE(user_id,key)`），成功后再 `XADD`；Redis 失败 → 任务仍是 pending，reaper 补投 |
+| 领取 | `XREADGROUP`（consumer group，单 worker）；领取后 DB `lease_epoch+1`、`lease_until=now+120`；空闲 >120 s 用 `XAUTOCLAIM` 归还未 ack 的消息 |
+| 续租 | worker 心跳 `UPDATE lease_until`；Redis 侧不单独续租（ack 前消息一直 pending） |
+| 崩溃恢复 | reaper 扫 `state='running' AND lease_until<now` → 回 `pending` 并 `XADD`（按 task id 去重）；attempts 达上限 → failed/expired |
+| Redis 重启/丢数据 | 启动时按 SQLite 的 `pending/running` **重建 stream**；AOF `everysec`（最多丢 1 s，重复投递由去重/`lease_epoch` 兜底） |
+| 结果提交 | DB `UPDATE ... WHERE id=? AND lease_epoch=? AND state='running'`；0 行 = 过期结果 → 丢弃；成功后 `XACK` |
+| 幂等 | 客户端 `Idempotency-Key`；已完成任务直接返回原结果 |
+| 取消 | 置 `cancel_requested=1`；pending 直接 `cancelled` + `XACK`；running 在阶段边界检查（ASR/GOP 单次调用不可中断 → 跑完丢结果） |
+| 进度 | `stage`（decode/asr/diff/gop/prosody/render）+ `progress` 写 DB；Redis pub/sub 仅做 SSE 提示 |
+| 公平 | 每用户 `running ≤1`、`pending ≤2`；全局 `pending ≤100`；排序 `priority DESC, enqueue_seq ASC`；深度 1 条/分钟 |
 
-**为什么 MVP 不做 Redis 队列**：队列正确性（租约/代次/幂等）与“存哪里”无关；SQLite 单节点足够，且少一个组件就少一个故障源。**若产品要求 Redis 为硬依赖**，见 Q1 的成本。
+**为什么现在用 Redis**：Q1=B 已定——Redis 进正确性链路。代价：多一个必须持久化（AOF）的组件、启动要重建、监控多一套；
+换来的好处是后续多实例消费/横向扩 worker 不用改协议。**不接受“Redis 挂就丢任务”**。
 
 ### 6.5 素材添加（新增需求）
 
@@ -297,7 +300,7 @@ data/
 
 ## 7. MCP/core 能力复用评估（三类）
 
-> 复用对象是 **`voice-core` 库**，不是 MCP 工具/进程。**标 ⚠️ 的条目“算法可复用”，但并发/生命周期必须先完成前置文档的 B1（共享引擎/信号量）与 B2（VAD 实例隔离/配置注入）**——不能直接拿单实例给多线程并发调。MCP 只是 stdio 包装器，新项目直接链接库；跨进程调用会把并发、内存、超时问题都放大一层。
+> 复用对象是 **`voice-core` 库**，不是 MCP 工具/进程。**标 ⚠️ 的条目“算法可复用”，但并发/生命周期必须先完成前置文档的 B1（`EngineOwner` 独占）；并发=1 下 B2（配置注入/VAD 池）已取消**。MCP 只是 stdio 包装器，新项目直接链接库；跨进程调用会把并发、内存、超时问题都放大一层。
 
 ### 7.1 可以直接复用（不改代码）
 
@@ -352,14 +355,14 @@ data/
 
 ### 8.1 前置条件（独立文档）
 
-**门禁状态：B0 ✅ + B1 ✅ → 门禁完成，N1 可以开始；B3 ✅（pipeline）；B4 ✅（带宽/分级/导语）；B5a ✅（素材导出）；B6 🟨（清理工具+策略草案，默认天数待确认）。**
+**门禁状态：B0 ✅ + B1 ✅ → 门禁完成，N1 可以开始；B3 ✅（pipeline）；B4 ✅（带宽/分级/导语）；B5a ✅（素材导出）；B6 ✅（90 天保留策略 + clean 工具）。**
 
 债务处置、模块级改动、契约签名与批次验收，统一见：
 
 > **[`shadowing-prerequisites.md`](shadowing-prerequisites.md)**
 
 - **全局门禁**：B0（债表脚本）+ B1（单线程契约，已完成）= 1d；
-- **按阶段前置（不阻塞 N1）**：**B3 ✅**（pipeline 去重）；**B4 ✅**（带宽/分级/导语）；**B5a ✅**（导出/报告）→ N2；B5b（SQLite 导入器）随新项目；B5c fixtures → N3；**B6 🟨**（`clean` 工具 + 策略草案，默认天数待 C1）→ N7；
+- **按阶段前置（不阻塞 N1）**：**B3 ✅**（pipeline 去重）；**B4 ✅**（带宽/分级/导语）；**B5a ✅**（导出/报告）→ N2；B5b（SQLite 导入器）随新项目；B5c fixtures → N3；**B6 ✅**（90 天保留策略 + `clean`）→ N7；
 - 取消：原 B2（配置注入/GOP 句柄化/VAD 池）在并发=1 下不需要。
 
 **落地后**：把本行状态改为 `✅ 已完成（YYYY-MM-DD，commit …）`，并按实际工时更新 §12。
@@ -388,7 +391,7 @@ data/
 
 #### N4 队列与分析（≈4 人日，**分析并发=1**）
 
-**形态**：一个 worker 线程独占 `voice_core::service::EngineOwner`；队列在 SQLite；`Notify` 唤醒 + 1 s 兜底轮询。
+**形态**：一个 worker 线程独占 `voice_core::service::EngineOwner`；**队列在 Redis Streams，状态在 SQLite**；reaper 兜底 + 启动重建。
 
 ```sql
 analysis_task(
@@ -409,42 +412,44 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 ```
 
 - **为什么还要队列**：HTTP 不阻塞推理；多用户公平；任务落库、重启不丢。
-- **默认任务只渲染**（波形/频谱，~50 ms），**不调 `assess`** → 常驻 ~0.8 GB；
-  `score`（词级 diff）才触发 whisper（+1.1 GB）；`深度` 再加 GOP（+1.3 GB），见 §3.2 资源。
+- **默认任务 = 评分**（Q5=B）：ASR + 词级 diff + 流利度 + 韵律（+ D49 whisper 守卫），~1.9 GB；
+  `render`（只出波形/频谱）仍保留给素材预生成；`深度` 再加 GOP，~3.2 GB（见 §3.3）。
+- **录音 3 min（Q11）**：`deadline=300 s`，`lease_until=120 s` 心跳续租；3 min take 的 CPU 见 §3.3。
+- **上传校验**：mono WAV、≤180 s、≤30 MB；超限 413；48 k 接受并服务端重采样。
 - **领取**：单写事务内 `UPDATE ... WHERE id=(SELECT ... WHERE state='pending' AND run_after<=now ORDER BY priority DESC, enqueue_seq ASC LIMIT 1) AND state='pending'`；`lease_epoch+1`、`lease_until=now+60`。单节点无租约竞争，epoch 只用于**拒绝超时/取消后的迟到写入**。
 - **完成**：`WHERE id=? AND lease_epoch=? AND state='running'`；0 行=丢弃。先写产物文件，再在一个事务里写 `recording.status` + `task.state`。
 - **公平**：每用户 `running ≤1`、`pending ≤2`；全局 `pending ≤100`（超限 429）。排序 `priority DESC, enqueue_seq ASC`。`深度` 每用户限 1 条/分钟。
 - **取消**：pending → 直接 `cancelled`；running → 置 `cancel_requested`，**跑完丢结果**（不谎称中断）。
-- **超时**：`deadline=60 s` → `failed(timeout)`，不重试；只对“模型未加载/磁盘临时满/DB busy”重试 1 次（`run_after=now+5s`）。
-- **恢复**：启动时 `running → pending`（attempts 已 +1，超限 → failed）；单节点单 worker 不需要等租约。
+- **超时**：`deadline=300 s`（3 min 录音 + 深度分析）→ `failed(timeout)`；只对“模型未加载/磁盘临时满/DB busy”重试 1 次（`run_after=now+5s`）。
+- **恢复**：启动时按 SQLite 重建 Redis stream；`running` 过期 → `pending`（attempts 已 +1，超限 → failed）。
 - **进度**：只在阶段边界写（decode/render/asr/diff/gop），最多 5 次；`GET /tasks/{id}` 返回 `stage/progress/queue_position`。
 
-**测试**：幂等（同 key → 1 行 1 结果）；kill worker 后重启 → 任务恢复且只有一份结果；epoch 过期提交被拒；取消 pending/running；超时；重试上限；两用户各排 2 条 → 交替完成（公平）。
+**测试**：幂等（同 key → 1 行 1 结果）；kill worker 后重启 → 任务恢复且只有一份结果；**Redis 重启 → stream 重建**；epoch 过期提交被拒；取消 pending/running；超时（180 s 录音）；两用户各排 2 条 → 交替完成（公平）。
 
 **验收**：**M7（队列恢复）**、M8（延迟预算）、M9（失败/降级文案）。
 **退出**：断网/重启/崩溃恢复演练通过；任务表无永久 `running`；单人连点 10 次不会超过 `pending=2`。
 
 #### N5 前端（≈4.5 人日）
-交付：登录、素材列表/搜索/详情、双轨 Canvas（波形+Mel）、共享时间轴/缩放/平移/游标、播放/暂停/音量/变速、三行文本、tier 徽章、手动偏移（Q6）、分析进度、录音列表。
+交付：登录、素材列表/搜索/详情、双轨 Canvas（波形+Mel）、共享时间轴/缩放/平移/游标、播放/暂停/音量/变速、三行文本、tier 徽章、**有效起点自动对齐（Q6）** + offset 显示、评分摘要（Q5=B）、分析进度、录音列表。
 测试：纯函数（视口/映射/LUT，Vitest）；E2E（Playwright）冒烟：登录→选素材→播放→上传 fixture→分析→渲染；截图基线。
-验收：**M10（视觉/变速/对齐）**、M11（无出站请求）。
+验收：**M10（视觉/变速/onset 对齐）**、M11（无出站请求）。
 退出：固定 fixture + 截图归档；关键路径无控制台错误。
 
 #### N6 浏览器录音（≈2.5 人日）
-交付：Worklet 48 k 采集、WAV 编码、MediaRecorder 回退、电平/削波提示、上传、分析与重试、录音删除（软删）。
+交付：Worklet 48 k 采集、WAV 编码、MediaRecorder 回退、电平/削波提示、上传、分析与重试、录音删除（软删）；**最长 3 min，手动停止为主**（关闭 2.2 s 静音自动停，避免长跟读被切）。
 测试：WAV 编码 round-trip（Node）；上传校验；回退路径（禁用 Worklet）；两浏览器。
 验收：**M12（实录三设备/浏览器）**、M13（48 k 头与派生一致）。
-退出：录音→分析→渲染全链路 ≥3 轮无人工干预。
+退出：录音→分析→渲染全链路 ≥3 轮无人工干预；180 s take 上传/分析/重播通过。
 
 #### N7 生命周期与运维（≈2 人日）
-交付：软删/恢复/物理删除（时钟注入）、配额与水位、`/status`、LRU 清缓存、备份/恢复命令、compose 成品（+可选 Redis）。
-测试：purge 幂等/分批/部分失败；配额竞态；恢复演练；磁盘水位告警；Redis 不可用时的降级（若启用）。
+交付：软删/恢复/物理删除（时钟注入）、配额与水位、`/status`、LRU 清缓存、备份/恢复命令、compose 成品（**Redis 必需，AOF**）。
+测试：purge 幂等/分批/部分失败；配额竞态；恢复演练；磁盘水位告警；**Redis AOF 重启恢复 + stream 重建**；Redis 不可用时任务不丢（pending 保留）。
 验收：**M14（生命周期/配额）**、M15（备份恢复）。
 退出：删→恢复→再删演练通过；磁盘水位可观测。
 
-#### N8 评分叠加（可选，≈3 人日）
-交付：词级 diff 高亮、`limitations` 面板、`delta_comparable` 语义、可选 GOP（英文 + native 基线）、韵律**关闭**（D50 未还）。
-验收：**M16（不越界）**。
+#### N8 评分（**MVP 必需**，≈4 人日；Q5=B）
+交付：词级 diff 高亮、`limitations` 面板、`delta_comparable` 语义、GOP（英文 + native 基线，默认关）、韵律数值（**D50 未验收前不显示“升降/重音”结论**）。
+验收：**M16（不越界）**；D50 未完成时韵律面板只显示数值 + “未验收”标签。
 退出：中文无 GOP；TTS 材料不出“标准”结论；降级不出结论。
 
 ---
@@ -492,11 +497,12 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 | R14 | 前端供应链 | 新依赖/构建脚本 | 与仓库离线校验原则冲突 | 锁版本 + `npm ci --ignore-scripts` + 依赖审计；产物入库 | N5 |
 | R15 | Windows/Docker 卷/DLL 问题 | 容器内找不到 DLL/模型 | 起不来 | 模型只读挂载；DLL 随二进制；compose 冒烟测试 | N1/N7 |
 | R16 | 范围蔓延（Part 2/3、多轨、A/B、WASM、移动端） | 需求单加项 | 延期 | §2/§12 的“不做清单” + Q 表 | 全程 |
-| R17 | 首次分析超时（模型 1.7 s + GOP 1.2 GB） | 首点转圈 >10 s | 体验差 | 启动预热（可选）；任务进度；超时 60 s；GOP 默认关 | N4 |
+| R17 | 首次分析超时（模型 1.7 s + GOP 1.2 GB） | 首点转圈 >10 s | 体验差 | 启动预热（可选）；任务进度；`deadline=300 s`；GOP 默认关 | N4 |
 | R18 | 音素级/韵律结论越界 | UI 出现“音素读错/语调不好” | 误导（D43/D50） | UI 只显示排序/数值；D50 未还前不显示韵律结论 | N8 |
 | R19 | 版权/隐私（用户上传、声音生物特征） | 公开共享未经授权音频 | 法律风险 | 私有默认；上传确认；共享需 admin；保留期 + 彻底删除 | N2/N7 |
-| R20 | Redis 若进入正确性链路 | Redis 挂 → 任务丢失 | 不可用 | Redis 只做缓存/广播；队列在 SQLite；断连降级文案 | N7 |
-| R21 | **内存被“隐性加载”顶爆**：带参考的 `assess` 会自动加载 whisper（+1.1 GB），`with_gop` 再 +1.3 GB；两者叠加 ~3.2 GB | 容器 OOM / RSS 突增 | 服务不可用 | MVP 默认只渲染（不调 `assess`）；评分走 `score` 任务；`深度` 限流 1 条/分钟；`/status` 暴露 RSS | N4/N8 |
+| R20 | **Redis 已进入正确性链路（Q1=B）** | Redis 挂/AOF 丢失 → 任务重复或延迟 | 任务积压/重复分析 | AOF everysec；启动按 SQLite 重建 stream；XACK 后置 + reaper；监控 stream 长度/pending | N4/N7 |
+| R21 | **内存被“隐性加载”顶爆**：默认评分（带参考）会自动加载 whisper（+1.1 GB）→ ~1.9 GB；`with_gop` 再 +1.3 GB → ~3.2 GB | 容器 OOM / RSS 突增 | 服务不可用 | 单 worker；默认不加载 GOP；`深度` 限流 1 条/分钟；`/status` 暴露 RSS；容器内存门槛 ≥4 GB | N4/N8 |
+| R22 | **3 min 录音 + 仅 onset 对齐**：长时语速漂移会让后半段错位；单条 17.3 MB、500 条/用户 ≈ 11.5 GB | 用户觉得“越跟越不对”/配额爆 | 体验与成本 | UI 标注“仅起点对齐”；分段/DTW 后置；按 **bytes 配额**（建议 2 GB/用户 ≈ 85 条 3 min）；deadline 300 s | N4/N5/N7 |
 
 ---
 
@@ -512,10 +518,10 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 | M4 | 采样率判定 | 5 个 fixture（16 k 原生、16 k→48 k 上采样、44.1 k mp3、48 k 录音、低码率 mp3） | 声明采样率 100% 正确；`likely_upsampled` 对 4/5 正确；置信度 <high 的有提示 | N2 |
 | M5 | Mel/波形数值 | 3 段 fixture 与一次性 Python golden 对比 | 每帧每带 \|ΔdB\| ≤0.01；包络误差 ≤1e-6 | N3 |
 | M6 | 视觉与带宽标注 | 并排参考截图；48 k 录音看宽频 | 颜色/布局/网格一致；带宽差异有阴影与文案 | N3/N5 |
-| M7 | 队列故障恢复 | 两 worker；执行中 kill 其一 | 租约到期后另一 worker 恢复；只有一份结果；epoch 拒绝过期提交 | N4 |
-| M8 | 延迟预算 | 5 s / 10 s take 各 5 次 | 无 GOP：P95 ≤2 s；有 GOP：P95 ≤4 s（不含首次加载） | N4 |
+| M7 | 队列/Redis 故障恢复 | 执行中 kill worker；再单独重启 Redis | 重启后由 SQLite 重建、任务继续；只有一份结果；epoch 拒绝过期提交 | N4 |
+| M8 | 延迟预算 | 5 s / 10 s / 180 s take 各 3–5 次 | 5 s：P95 ≤2 s；180 s：P95 ≤60 s（默认评分，含 whisper；不含首次加载）；深度另计 | N4 |
 | M9 | 失败与降级文案 | 低 SNR/无语音/中文参考+英文录音/超长/取消 | 有 `degraded` 与重录建议；无发音结论；中文无 GOP | N4/N8 |
-| M10 | 变速与游标 | 0.5×/1×/2× 录屏 | 时长误差 ≤1%；游标偏差 ≤100 ms；音调不明显变 | N5 |
+| M10 | 变速 + onset 对齐 | 0.5×/1×/2× 录屏；故意晚 0.8 s 起读 | 时长误差 ≤1%；游标偏差 ≤100 ms；自动对齐后 onset 差 ≤50 ms；180 s 末尾漂移单独记录 | N5 |
 | M11 | 无出站请求 | 抓包/断网跑 | 除本机外 0 请求；无 CDN | N5 |
 | M12 | 实录 | Chrome/Edge/Firefox × 各 3 条（正常/很小/削波） | 提示正确；48 k 落盘；分析结果随质量降级 | N6 |
 | M13 | 48 k 与派生一致 | 比对 `src.wav` 头 / `16k.wav` | 头 48000；时长一致（±1 采样）；重采样无削波 | N6 |
@@ -533,46 +539,53 @@ CREATE UNIQUE INDEX one_active_per_recording ON analysis_task(recording_id)
 | N1 | 新仓库骨架、账号/权限、CI、compose 骨架 | 2.5 | B1 ✅（B0 可并行） |
 | N2 | 素材域（导入/上传/切句/审核/tier/带宽） | 3.5 | N1、B5a ✅、B5b（新项目） |
 | N3 | DSP + 渲染产物 + 缓存 | 2.5 | N1、B5c（fixtures，可并行） |
-| N4 | 队列 + 分析 + 持久化（并发=1） | 4 | N1/N3、B1 ✅ |
-| N5 | 前端（双轨/播放/文本/进度） | 4.5 | N2/N3/N4 |
-| N6 | 浏览器录音（48 k） | 2.5 | N5 |
-| N7 | 生命周期/配额/运维/compose 成品 | 2 | N4/N6、B6（默认天数 C1） |
-| N8 | 评分叠加（可选） | 3 | N5、Q5 |
-| **合计** | N1–N7（不含 N8） | **≈22** | — |
-| 并行 | B5c + B6 收尾（B3/B4/B5a ✅） | ≈1.5（见前置文档） | — |
+| N4 | 队列（Redis Streams）+ 分析 + 持久化（并发=1，180 s） | 7 | N1/N3、B1 ✅ |
+| N5 | 前端（双轨/播放/onset 对齐/评分摘要） | 4.5 | N2/N3/N4 |
+| N6 | 浏览器录音（48 k，最长 3 min） | 3.5 | N5 |
+| N7 | 生命周期/配额/运维/compose（Redis 必需） | 3 | N4/N6、B6 ✅ |
+| N8 | 评分（词级 diff + GOP + 韵律，**MVP 必需**） | 4 | N5、Q5 |
+| **合计** | N1–N8（MVP 含评分） | **≈30–33**（Redis +3–5、3 min +2 已计入） | — |
+| 并行 | B5c fixtures（B3/B4/B5a ✅） | ≈1（见前置文档） | — |
 
-> 估算前提：1 名熟悉本仓库的开发者；含测试与验收；不含需求反复与美术设计。Redis 若作为队列硬依赖 +3–5 人日（Q1）。
+> 估算前提：1 名熟悉本仓库的开发者；含测试与验收；不含需求反复与美术设计。
 
 **明确不做（MVP）**：OAuth/邮箱找回、多节点、独立推理服务、K8s、WASM 端侧 DSP、录音裁剪、多轨叠加、A/B 循环、移动端适配、公开分享链接、支付/课程体系。
 
 ---
 
-## 13. 待裁定（开工前必须回答）
+## 13. 决策记录（2026-11-29 用户裁定）
 
-> 与上一轮相比已消掉一半；下面每条都给了**默认值**。标 🔴 的必须回答，🟡 的可先按默认做但需在一阶段内确认。
+### 13.1 已定（本稿按此更新）
 
-| ID | 问题 | 建议默认 | 级别 |
+| ID | 问题 | 裁定 | 对本稿的影响 |
 |---|---|---|---|
-| **Q1** | Redis 在 MVP 的角色：仅缓存/广播，还是**队列硬依赖**？ | 仅缓存/广播；队列在 SQLite | 🔴 |
-| **Q2** | 账号模型：本地账号+邀请码 / 管理员建号 / 共享密码 / OAuth？ | 本地账号+邀请码+admin | 🔴 |
-| **Q3** | 录音删除：显式删除 + 7 天恢复窗口 / 关闭页签即软删？ | 显式删除 + 恢复窗口；不做关闭即删 | 🔴 |
-| **Q4** | 保留期：录音与结果多久？软删窗口多久？备份保留？ | 录音/结果 30 天（可配）、软删 7 天、备份 7 天 | 🔴 |
-| **Q5** | 评分是否进 MVP（词级 diff/GOP/韵律）？ | MVP 只做“可视化 + 词级 diff 摘要”；GOP/韵律 N8 | 🔴 |
-| **Q6** | 双轨对齐：手动偏移 / 自动 DTW / 只允许同起点？ | 手动偏移 + onset 差；DTW 后置 | 🔴 |
-| **Q7** | 48 k 宽频视图是否 MVP？两轨带宽如何标注？ | 对比统一 0–8 k；录音可选 0–24 k 单轨 + 阴影 | 🟡 |
-| **Q8** | 10 条无音频 prompt 是否进 MVP？ | 不进；单列“无真人音（L-C）” | 🟡 |
-| **Q9** | 缺中文的 21 条：留空 `—` / 机器翻译+人工审核 / 人工补译？ | 留空；后期人工补译 | 🟡 |
-| **Q10** | 素材可见性：共享目录 + 私有 / 全部私有？ | 共享只读目录（admin 发布）+ 私有上传 | 🔴 |
-| **Q11** | 录音上限：时长/大小/每用户条数？ | 60 s / 20 MB / 500 条（可配） | 🟡 |
-| **Q12** | 分析默认是否带 GOP？ | 默认关；“深度分析”显式开启（+1–2 s，+1.2 GB） | 🟡 |
-| **Q13** | 是否需要匿名试用？ | 不需要（必须登录） | 🟡 |
-| **Q14** | 前端框架：Vue3 还是 React？ | Vue3 + TS + Vite（参考截图同栈） | 🟡 |
-| **Q15** | “深度分析”（whisper 复核 + GOP）的限流 | 同队列 + 每用户 1 条/分钟；普通任务不受影响 | 🟡 |
+| **Q1** | Redis 角色 | **B：Redis 做队列硬依赖** | 队列改 Redis Streams + SQLite 元数据；需 AOF/重建；实施 +3–5d；Docker 中 Redis 必需 |
+| **Q3** | 录音删除 | A：显式删除 + 7 天恢复窗口 | 不做“关页签即软删” |
+| **Q4** | 新项目保留期 | A：录音/结果 30 天、软删 7 天、备份 7 天 | N7 按此实现 |
+| **Q5** | 评分是否进 MVP | **B：进 MVP（词级 diff + GOP + 韵律）** | N8 从“可选”改为**必需**；GOP 默认仍关（Q12），走“深度分析” |
+| **Q6** | 双轨对齐 | **有效起点对齐**：按每轨首个有效语音帧（VAD/能量门限）自动对齐，不做 DTW | N5 改为自动 onset 对齐 + 显示 offset；长音频会累积语速漂移（见 R22） |
+| **Q7** | 带宽视图 | A：对比统一 0–8 k；录音可选 0–24 k 单轨 | 保持 |
+| **Q11** | 录音上限 | **时长 3 分钟**（180 s）；大小 **30 MB**；条数上限 500，但**必须同时设 bytes 配额**（建议 2 GB/用户，3 min ≈ 23 MB/条） | N4 超时/校验、N7 配额、§3.3 资源均更新；见 R22 |
+| **Q12** | GOP 默认 | A：默认关，“深度分析”显式开启 | 默认分析内存 ~0.9 GB；深度 ~3.2 GB |
+| **Q13** | 匿名试用 | A：不允许 | 必须登录 |
+| **Q14** | 前端框架 | A：Vue3 + TS + Vite | 保持 |
+| **Q15** | 深度分析限流 | A：每用户 1 条/分钟 | 保持 |
+| **C1–C5** | 本仓库收尾 | 全部确认（见前置文档/`docs/retention.md`） | B6 默认 90 天；旧编号引用已修；D 表归类确认 |
 
-**最小裁定集（回答这 6 条即可开工前置/N1）**：**Q1、Q2、Q3、Q5、Q6、Q10**。
-前置 B1–B6 本身不依赖产品细节（都是 core 服务化），可以在等待裁定时并行开工。
+### 13.2 待定（**做新项目时定**，A 类）
 
----
+| ID | 问题 | 建议默认 |
+|---|---|---|
+| A1（Q2） | 账号模型 | 本地账号 + 邀请码 + admin |
+| A2（Q10） | 素材可见性 | 共享只读目录 + 用户私有 |
+| A3（Q8） | 10 条无音频 prompt / Peppa | prompt 单列 L-C；Peppa 默认隐藏 |
+| A4（Q9） | 缺中文 21 条 | 显示 `—`，后期人工补译 |
+| A5 | `Lesson N` 导语 | 显示、不评分、不画词块 |
+| A6 | 上传素材是否保留 48 k 原始 | 保留原始 + 16 k 派生 |
+| A7 | 导出是否含 IPA | 暂不含（JSONL；新项目按需算） |
+| A8 | 带宽阈值是否先做标注 | 先接受现状 + confidence；素材误判再补标注 |
+
+> 这些不阻塞本仓库；新项目 N1/N2 开工前逐条确认即可。
 
 ## 附录 A：可复现的画像命令
 
